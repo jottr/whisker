@@ -1,3 +1,12 @@
+label := "io.github.jottr.whisker"
+prefix := env_var_or_default("PREFIX", env_var("HOME") / ".local")
+agent := env_var("HOME") / "Library/LaunchAgents" / label + ".plist"
+log := env_var("HOME") / "Library/Logs/whisker.log"
+config := env_var_or_default("XDG_CONFIG_HOME", env_var("HOME") / ".config") / "whisker/whisker.toml"
+# A stable signing identity keeps the Accessibility grant across rebuilds;
+# ad-hoc (the default) means granting it again after every install. See README.
+identity := env_var_or_default("WHISKER_SIGN_IDENTITY", "-")
+
 default:
     @just --list
 
@@ -6,9 +15,40 @@ build:
 
 check: build
     swift run whisker selftest
+    plutil -lint launchagent.plist.in
 
 probe *ARGS:
     swift run whisker probe {{ARGS}}
 
 run *ARGS:
     swift run whisker run {{ARGS}}
+
+# Build, sign, and start whisker at login.
+install:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    swift build -c release
+    mkdir -p "{{prefix}}/bin" "$(dirname "{{config}}")" "$HOME/Library/LaunchAgents"
+    cp .build/release/whisker "{{prefix}}/bin/whisker"
+    codesign --force --sign "{{identity}}" "{{prefix}}/bin/whisker"
+    [ -f "{{config}}" ] || cp whisker.example.toml "{{config}}"
+    sed -e 's|@LABEL@|{{label}}|' -e 's|@BIN@|{{prefix}}/bin/whisker|' -e 's|@LOG@|{{log}}|' \
+        launchagent.plist.in > "{{agent}}"
+    launchctl bootout "gui/$(id -u)/{{label}}" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "{{agent}}"
+    echo "installed {{prefix}}/bin/whisker; config {{config}}"
+    echo "grant Accessibility to {{prefix}}/bin/whisker, then run: just restart"
+
+# Stop whisker and remove the agent. Leaves the config alone.
+uninstall:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    launchctl bootout "gui/$(id -u)/{{label}}" 2>/dev/null || true
+    rm -f "{{agent}}" "{{prefix}}/bin/whisker"
+    echo "removed. if a button is dead, power the mouse off and on"
+
+restart:
+    launchctl kickstart -k "gui/$(id -u)/{{label}}"
+
+logs:
+    tail -f "{{log}}"

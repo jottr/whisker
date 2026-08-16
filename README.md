@@ -70,6 +70,38 @@ A mouse must be awake — a sleeping one answers "unreachable", so click a butto
 first. If whisker is SIGKILLed, diverted buttons stay dead until the mouse is
 powered off and on; every other exit path restores them.
 
+## Running it at login
+
+```sh
+just install      # build, sign, copy to ~/.local/bin, load the LaunchAgent
+just logs         # follow ~/Library/Logs/whisker.log
+just restart      # after changing the binary or the grant
+just uninstall    # stop and remove; leaves your config alone
+```
+
+`install` copies `whisker.example.toml` to `~/.config/whisker/whisker.toml` if
+you don't have one yet, and generates the agent from
+[launchagent.plist.in](launchagent.plist.in). launchd restarts whisker if it
+dies, no faster than every 10 seconds — which is also what happens when no
+receiver is plugged in, since whisker exits rather than idling.
+
+Then grant Accessibility to `~/.local/bin/whisker` (System Settings > Privacy
+& Security > Accessibility) and `just restart`.
+
+### Keeping the grant across rebuilds
+
+Accessibility is granted to a code signature. The default ad-hoc signature
+changes on every build, so macOS treats each install as a new app and you grant
+it again. To avoid that, make a self-signed code-signing certificate once —
+Keychain Access > Certificate Assistant > Create a Certificate, type "Code
+Signing", name it `whisker` — and then:
+
+```sh
+WHISKER_SIGN_IDENTITY=whisker just install
+```
+
+Rebuilds keep the grant from then on.
+
 See
 [docs/plans/2026-08-14-whisker-design.md](docs/plans/2026-08-14-whisker-design.md)
 for the architecture, safety rules, and the phased implementation plan.

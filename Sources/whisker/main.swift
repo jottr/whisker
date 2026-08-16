@@ -476,6 +476,10 @@ func selftest() {
 // Last on purpose: globals in main.swift initialize in source order, so the
 // dispatch has to run after them.
 
+// Under launchd stdout is a file, which means fully buffered: without this the
+// log stays empty until the process dies.
+setvbuf(stdout, nil, _IOLBF, 0)
+
 let args = Array(CommandLine.arguments.dropFirst())
 switch args.first {
 case "probe" where args.contains("--tap"): tapProbe()

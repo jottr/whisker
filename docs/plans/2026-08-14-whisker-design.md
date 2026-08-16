@@ -176,8 +176,11 @@ nothing broken.
 4. **Tap + G305** — CGEventTap for buttons that cannot be diverted,
    attributed by the event's sender field, plus drag retyping, which only a
    tap can do. **Done.**
-5. **Hardening** — LaunchAgent, backoff restart, probe assertions as a
-   `just check`, README recovery notes, signing recipe.
+5. **Hardening** — LaunchAgent generated from `launchagent.plist.in` by
+   `just install`, with launchd's own KeepAlive + ThrottleInterval as the
+   restart backoff rather than anything in whisker. `just check` covers the
+   selftest and lints the plist template; recovery notes and the
+   stable-signature recipe are in the README. **Done.**
 
 ## Probe findings
 
