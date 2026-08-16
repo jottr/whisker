@@ -167,6 +167,14 @@ nothing broken.
 3. **Device state** — DPI and SmartShift commands; per-app application via
    the watcher; write queue (flush only while no button is held);
    reconnect re-apply. G305 DPI likely needs 0x8100 host mode first.
+
+   SmartShift is a **toggle**, not only a threshold: the MX2S wheel must be
+   switchable between ratchet and freewheel per app, which is 0x2110
+   setRatchetControlMode (function 1) with mode 1 = freewheel, 2 = ratchet.
+   Config: `smartshift = "off"` for freewheel, `smartshift = <n>` for
+   ratchet with threshold n (the probe reads mode 2, threshold 16 today).
+   Whatever the mode was at startup is what exit restores, alongside
+   divert.
 4. **Tap + G305** — CGEventTap for buttons that cannot be diverted, plus
    whichever attribution mechanism wins (receiver-scoped IOHIDManager, or
    0x8110 button spy), plus drag retyping (`mouseMoved` -> `otherMouseDragged`
