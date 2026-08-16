@@ -23,7 +23,19 @@ need both. Whisker replaces the subset that matters:
 
 ## Status
 
-Design phase. See
+Phase 1: `whisker probe` reports what your hardware supports.
+
+```sh
+just check          # build + selftest
+just probe          # read-only: devices, feature tables, buttons, onboard mode
+just probe --divert-test   # volatile: divert one button per mouse, then restore
+```
+
+Both mice must be awake — a sleeping mouse answers "unreachable", so click a
+button first. If `--divert-test` is killed before it restores, power the mouse
+off and on; divert is volatile device state and a power cycle clears it.
+
+See
 [docs/plans/2026-08-14-whisker-design.md](docs/plans/2026-08-14-whisker-design.md)
 for the architecture, safety rules, and the phased implementation plan.
 
@@ -42,5 +54,6 @@ support is discovered at runtime (`whisker probe`).
 - No persistent writes to the mouse. Only volatile settings are touched;
   a power cycle restores stock behavior.
 - Whisker dies safe: on exit it restores default button routing and
-  ratchet state. A crashed whisker leaves a normal mouse.
+  ratchet state. Only a SIGKILL can skip that — and then powering the mouse
+  off and on restores it, because everything whisker sets is volatile.
 - The config file is the interface. Any future GUI just edits the TOML.

@@ -46,11 +46,30 @@ One Swift binary (`whisker`), built with SwiftPM. Components:
   (0x2201), SmartShift (0x2110), button divert (0x1b04), onboard-profile
   host mode (0x8100). Handles 0x41 reconnect notifications by re-applying
   state.
-- **Event tap** — one CGEventTap on `otherMouse*` events for buttons the
-  HID++ layer cannot divert (the G305's). Diverted MX2S buttons arrive as
-  HID++ notifications instead — they never become CGEvents, so every
-  remaining tap event is attributable to the G305 by elimination. This is
-  how per-mouse identity works without driver-level hooks.
+- **Button source** — the two mice need two different mechanisms, which the
+  probe settled:
+
+  *MX Master 2S*: 0x1b04 divert, verified working. A diverted button never
+  becomes a CGEvent; it arrives as an HID++ notification tagged with its
+  device index, so identity is free and no event tap is involved at all.
+
+  *G305*: **does not implement 0x1b04** — nothing to divert. Its buttons
+  only exist as ordinary HID events, so they need a CGEventTap plus a way
+  to attribute them. Two candidates, undecided:
+  1. IOHIDManager `RegisterInputValueCallback` on the Lightspeed receiver's
+     own mouse interface. That receiver hosts exactly one device, so a
+     button there *is* the G305 — no inference. Costs an Input Monitoring
+     grant.
+  2. 0x8110 MOUSE_BUTTON_SPY, which the G305 does implement: button state
+     as HID++ notifications over the vendor page, so no TCC grant. Poorly
+     documented; needs its own probe.
+
+  Both are correlation (the tap still does the suppressing); neither is the
+  discarded by-elimination trick, which assumed a `CGEvent` could be
+  attributed by what it is *not*. It cannot: a `CGEvent` carries no device
+  identity (`kCGEventSourceUnixProcessID` is 0 for HID-originated events,
+  `kCGMouseEventSubtype` is tablet-vs-mouse), and the inference breaks with
+  a trackpad present, at startup, and during reconnect windows.
 - **Dispatcher** — frontmost-app watcher (NSWorkspace) selects the active
   profile from the config; button events (from tap or HID++ stream) map to
   actions: synthetic key strokes, synthetic mouse buttons (with drag
@@ -82,8 +101,12 @@ dpi = 800
 
 ## Permissions (TCC)
 
-- HID++ report I/O on the vendor usage page may need no TCC grant at all;
-  the `--probe` milestone records the answer.
+- HID++ report I/O on the vendor usage page needs **no** TCC grant —
+  confirmed by `whisker probe`, which runs without a prompt. The IOHIDLib
+  gate covers protected usages (GenericDesktop pointer/mouse/keyboard,
+  Keyboard, Consumer, Digitizer); vendor page 0xff00 is not one. An open
+  that fails is another client (G Hub / Options+) holding the interface,
+  not a permission problem.
 - The event tap and synthetic events need Accessibility (and possibly
   Input Monitoring).
 - TCC grants bind to the code signature. Development builds are signed
@@ -92,16 +115,25 @@ dpi = 800
 
 ## Safety rules (from design review)
 
-- **No persistent writes**: only volatile-RAM HID++ features are
-  allowlisted (0x2201, 0x2110, 0x1b04, 0x8100 mode set). DFU (0x00d0) and
-  profile-flash writes are forbidden in code. A power cycle of the mouse
-  recovers any state; bricking is not possible.
+- **No persistent writes**: the allowlist is **(feature, function)** pairs
+  enforced inside the request path, not a set of features. A whole feature
+  is not a safe unit: 0x8100 exposes profile-flash writes
+  (`writeSector`/`endWrite`) next to the volatile `setOnboardMode`.
+  Allowed: 0x2201 set, 0x2110 set, 0x1b04 setCidReporting, 0x8100
+  setOnboardMode. DFU (0x00d0) and every flash write are forbidden in code.
+  A power cycle of the mouse recovers any allowed state.
 - **Divert allowlist**: only known button CIDs (0x52, 0x53, 0x56, 0xc3)
   may be diverted.
-- **Un-divert on exit**: SIGTERM/SIGINT/atexit restores default divert and
-  SmartShift state. A dead whisker leaves stock mouse behavior.
-- **Non-seizing open** (`kIOHIDOptionsTypeNone`): whisker can never take
-  exclusive control of the mouse; a crash cannot eat clicks.
+- **Un-divert on exit**: SIGTERM/SIGINT restore default divert, SmartShift
+  and onboard mode, from a `DispatchSourceSignal` — a POSIX signal handler
+  may not do runloop-pumped HID I/O, and `atexit` never runs on SIGKILL.
+  Restoring onboard mode matters because host mode changes DPI ownership.
+- **Non-seizing open** (`kIOHIDOptionsTypeNone`): whisker never takes
+  exclusive control, so it cannot swallow HID traffic. It can still leave
+  buttons dead: divert is device state that outlives the process, so a
+  SIGKILL (or a panic) leaves diverted buttons emitting nothing until the
+  mouse is powered off and on. That power cycle is the recovery, and it
+  belongs in the README.
 - **Loop guard**: synthetic events are stamped via `eventSourceUserData`;
   the tap passes stamped events through untouched.
 - **Latch at button-down**: the action resolved at press is the one
@@ -109,7 +141,9 @@ dpi = 800
 - **Tap resilience**: `tapDisabledByTimeout/ByUserInput` restarts the tap;
   no blocking I/O inside the tap callback.
 - **Request matching**: HID++ responses matched by device index + feature
-  index + software ID, with per-request timeout.
+  index + function|software ID, with per-request timeout. The software ID
+  is deliberately unusual (0x0f): opens are non-seizing, so a running G Hub
+  or Options+ talks to the same interface and we see its replies too.
 
 ## Phases
 
@@ -117,22 +151,67 @@ Each phase is independently useful; stopping after any of them leaves
 nothing broken.
 
 1. **Probe** — `whisker probe`: enumerate 0xff00 HID devices, resolve
-   device indices, dump each mouse's feature table, verify
-   0x2201/0x2110/0x1b04 support, record whether open+read worked without
-   a TCC grant. Read-only; no writes to any device.
-2. **Tap + dispatch** — CGEventTap, app watcher, TOML config, synthetic
-   event posting with drag retyping. Per-app remapping of G305 buttons
-   works end to end.
+   device indices, dump each mouse's feature table (id, type, version),
+   verify 0x2201/0x2110/0x1b04/0x8100 support, list every 0x1b04 control
+   with its divertable/persist flags, read 0x8100 onboard mode, record
+   whether open+read worked without a TCC grant. Read-only.
+   `whisker probe --divert-test` additionally diverts one allowlisted
+   button per mouse, prints the notifications, and restores. **Done.**
+2. **Divert + dispatch (MX2S)** — 0x1b04 divert, HID++ notification stream,
+   app watcher, TOML config, synthetic event posting with drag retyping.
+   Per-app remapping works end to end on the MX2S with **no event tap** —
+   the probe moved this ahead of the tap because it needs no identity
+   mechanism and no Input Monitoring.
 3. **Device state** — DPI and SmartShift commands; per-app application via
    the watcher; write queue (flush only while no button is held);
-   reconnect re-apply.
-4. **MX2S divert** — 0x1b04 diversion, HID++ event stream into the
-   dispatcher. Completes per-mouse identity.
+   reconnect re-apply. G305 DPI likely needs 0x8100 host mode first.
+4. **Tap + G305** — CGEventTap for buttons that cannot be diverted, plus
+   whichever attribution mechanism wins (receiver-scoped IOHIDManager, or
+   0x8110 button spy). Everything that needs Accessibility / Input
+   Monitoring lives here, so phases 2-3 stay grant-free.
 5. **Hardening** — LaunchAgent, backoff restart, probe assertions as a
    `just check`, README recovery notes, signing recipe.
 
+## Probe findings
+
+What `whisker probe` established, so later phases stop guessing.
+
+Hardware, both mice awake:
+
+| | MX Master 2S (c52b, index 1) | G305 (c53f, index 1) |
+|---|---|---|
+| HID++ | 4.5 | 4.2 |
+| 0x1b04 divert | v3, works | **absent** |
+| 0x2110 SmartShift | v0: ratchet, threshold 16 | absent |
+| 0x2201 DPI | v1: 1000, 200-4000 step 50 | v1: 1600, 200-12000 step 50 |
+| 0x8100 onboard | absent | v0, mode 0x01 (onboard) |
+
+- MX2S divertable controls: middle (0x52), back (0x53), forward (0x56),
+  gesture (0xc3), smartshift (0xc4), plus an unnamed 0xd7. Left and right
+  are not divertable, as expected.
+- `--divert-test` on cid 0x53: set, read back set, 24 press/release
+  notifications, restored. Divert is real and reversible.
+- The G305's DPI default (800) differs from its current value (1600), i.e.
+  the onboard profile is driving it — expect to set 0x8100 host mode before
+  0x2201 writes stick.
+- Opening the 0xff00 interface and doing SetReport / input reports raises no
+  permission prompt. TCC question closed.
+- macOS delivers input reports with the report ID as byte 0. The insert-if-
+  missing heuristic in the callback can go once phase 2 starts.
+- The Lightspeed receiver (c53f) has its G305 at device index 1 and answers
+  HID++ 1.0 error 0x08 (unknown device) for indices 2-6. The Unifying
+  receiver (c52b) answers 0x09 for every index it cannot reach.
+- A paired but sleeping mouse answers 0x09 (resource error), not a timeout —
+  cheap and reliable liveness signal, and the reason a probe run can look
+  empty. Feature tables, control lists, onboard mode and the divert test all
+  need the mice awake.
+
 ## Open questions
 
-1. Bluetooth path for the MX2S (0xff43) — support later, or require a
+1. G305 button attribution: 0x8110 MOUSE_BUTTON_SPY (no TCC grant, poorly
+   documented) or a receiver-scoped IOHIDManager (documented, costs Input
+   Monitoring)? Decide at the start of phase 4; probing 0x8110 is cheap and
+   read-only, so try that first.
+2. Bluetooth path for the MX2S (0xff43) — support later, or require a
    Unifying receiver permanently?
-2. Config GUI — deferred; the TOML file is the interface for now.
+3. Config GUI — deferred; the TOML file is the interface for now.

@@ -1,0 +1,414 @@
+import Foundation
+import IOKit.hid
+
+// MARK: - tables
+
+let featureNames: [UInt16: String] = [
+    0x0000: "ROOT", 0x0001: "FEATURE_SET", 0x0003: "DEVICE_FW_VERSION", 0x0005: "DEVICE_NAME",
+    0x0020: "CONFIG_CHANGE", 0x0021: "UNIQUE_IDENTIFIER", 0x00d0: "DFU_CONTROL",
+    0x1000: "BATTERY_STATUS", 0x1001: "BATTERY_VOLTAGE", 0x1004: "UNIFIED_BATTERY",
+    0x1802: "DEVICE_RESET", 0x1b04: "REPROG_CONTROLS_V4",
+    0x2100: "VERTICAL_SCROLLING", 0x2110: "SMART_SHIFT", 0x2111: "SMART_SHIFT_ENHANCED",
+    0x2121: "HI_RES_WHEEL", 0x2201: "ADJUSTABLE_DPI", 0x2205: "POINTER_MOTION_SCALING",
+    0x8060: "REPORT_RATE", 0x8100: "ONBOARD_PROFILES", 0x8110: "MOUSE_BUTTON_SPY",
+]
+
+let controlNames: [UInt16: String] = [
+    0x50: "left", 0x51: "right", 0x52: "middle", 0x53: "back", 0x56: "forward",
+    0xc3: "gesture", 0xc4: "smartshift",
+]
+
+/// Features whisker needs; the probe exists to confirm they are there.
+let wanted: [UInt16] = [0x2201, 0x2110, 0x1b04, 0x8100]
+
+/// Buttons whisker may ever divert (design safety rule). Ordered by how
+/// harmless they are to borrow, which is the order --divert-test picks in.
+let divertAllowlist: [UInt16] = [0x53, 0x56, 0xc3, 0x52]
+
+struct Control {
+    let cid: UInt16
+    let taskID: UInt16
+    let flags: UInt8
+
+    var reprogrammable: Bool { flags & 0x10 != 0 }
+    var divertable: Bool { flags & 0x20 != 0 }
+    var persistable: Bool { flags & 0x40 != 0 }
+    var name: String { controlNames[cid] ?? "?" }
+}
+
+struct ProbedDevice {
+    let iface: HIDPPInterface
+    let index: UInt8
+    var reprogIndex: UInt8?
+    var controls: [Control] = []
+}
+
+// MARK: - probe
+
+func probe(divertTest: Bool) {
+    let found = vendorInterfaces()
+    guard !found.isEmpty else {
+        print("no Logitech vendor (0xff00) interfaces found — is a receiver plugged in?")
+        exit(1)
+    }
+    var probed: [ProbedDevice] = []
+    for device in found {
+        let pid = UInt16(truncatingIfNeeded: IOHIDDeviceGetProperty(device, kIOHIDProductIDKey as CFString) as? Int ?? 0)
+        print("receiver 046d:\(hex(pid))")
+        guard let iface = HIDPPInterface(device) else {
+            // Vendor-page I/O needs no TCC grant, so this is almost always
+            // another client holding the interface.
+            print("  open failed — G Hub / Options+ or another tool probably has it")
+            continue
+        }
+        var answered = false
+        var asleep: [UInt8] = []
+        for index: UInt8 in 1...6 {
+            switch ping(iface, index) {
+            case .device(let version):
+                answered = true
+                probed.append(probeDevice(iface, index: index, version: version))
+            case .asleep: asleep.append(index)
+            case .empty: break
+            case .failed(let reason): print("  device \(index): \(reason)")
+            }
+        }
+        if !asleep.isEmpty {
+            print("  unreachable at index \(asleep.map(String.init).joined(separator: ",")) — "
+                  + "paired but asleep or switched off; click a button and re-run")
+        }
+        if !answered && asleep.isEmpty { print("  nothing paired on indices 1-6") }
+        if let included = iface.reportIDInBuffer {
+            print("  input reports \(included ? "include" : "omit") the report ID")
+        }
+    }
+    if divertTest { divertTestRun(probed) }
+}
+
+enum Ping {
+    case device(String)   // HID++ version
+    case asleep           // paired, not reachable right now
+    case empty            // nothing paired at this index
+    case failed(String)
+}
+
+func ping(_ iface: HIDPPInterface, _ index: UInt8) -> Ping {
+    do {
+        let payload = try iface.request(index: index, feature: HIDPP.root, function: 1,
+                                        params: [0, 0, 0xaa], timeout: 0.3)
+        guard payload.count >= 3, payload[2] == 0xaa else { return .failed("bad ping reply") }
+        return .device("\(payload[0]).\(payload[1])")
+    } catch let error as HIDPP.DeviceError where error.marker == 0x8f {
+        switch error.code {
+        case 0x08: return .empty   // unknown device
+        case 0x09: return .asleep  // resource error: the receiver can't reach it
+        default: return .failed("\(error)")
+        }
+    } catch is HIDPP.Timeout {
+        return .empty
+    } catch {
+        return .failed("\(error)")
+    }
+}
+
+func probeDevice(_ iface: HIDPPInterface, index: UInt8, version: String) -> ProbedDevice {
+    print("  device \(index) — HID++ \(version) — \(deviceName(iface, index) ?? "?")")
+    var probed = ProbedDevice(iface: iface, index: index)
+
+    // The enumeration index IS the feature index, so listing the table also
+    // resolves every feature we need later — no extra round trips.
+    var table: [UInt16: (index: UInt8, type: UInt8, version: UInt8)] = [:]
+    do {
+        guard let setIndex = try iface.featureIndex(0x0001, index: index) else {
+            print("    no FEATURE_SET; cannot list features")
+            return probed
+        }
+        guard let count = try iface.request(index: index, feature: setIndex, function: 0).first, count > 0 else {
+            print("    empty feature table")
+            return probed
+        }
+        print("    features (\(count); ROOT is excluded from getCount by design):")
+        for i in 1...count {
+            let payload = try iface.request(index: index, feature: setIndex, function: 1, params: [i])
+            guard payload.count >= 4 else { continue }
+            let id = UInt16(payload[0]) << 8 | UInt16(payload[1])
+            table[id] = (i, payload[2], payload[3])
+            print("      idx \(hex(i))  0x\(hex(id)) v\(payload[3]) \(typeNote(payload[2]))\(featureNames[id] ?? "")")
+        }
+    } catch {
+        print("    feature table failed: \(error)")
+        return probed
+    }
+
+    for id in wanted {
+        let name = featureNames[id] ?? ""
+        if let feature = table[id] {
+            print("    needs 0x\(hex(id)) \(name): yes (idx \(hex(feature.index)) v\(feature.version))")
+        } else {
+            print("    needs 0x\(hex(id)) \(name): NO")
+        }
+    }
+
+    if let onboard = table[0x8100] { printOnboardMode(iface, index: index, feature: onboard.index) }
+    if let dpi = table[0x2201] { printDPI(iface, index: index, feature: dpi.index) }
+    if let smart = table[0x2110] { printSmartShift(iface, index: index, feature: smart.index) }
+    if let reprog = table[0x1b04] {
+        probed.reprogIndex = reprog.index
+        probed.controls = readControls(iface, index: index, feature: reprog.index, version: reprog.version)
+    }
+    return probed
+}
+
+/// Feature-type bits that mean "listed but not usable".
+func typeNote(_ type: UInt8) -> String {
+    var notes: [String] = []
+    if type & 0x20 != 0 { notes.append("hidden") }
+    if type & 0x40 != 0 { notes.append("obsolete") }
+    if type & 0x80 != 0 { notes.append("engineering") }
+    return notes.isEmpty ? "" : "[\(notes.joined(separator: " "))] "
+}
+
+func deviceName(_ iface: HIDPPInterface, _ index: UInt8) -> String? {
+    guard let nameIndex = try? iface.featureIndex(0x0005, index: index),
+          let count = (try? iface.request(index: index, feature: nameIndex, function: 0))?.first
+    else { return nil }
+    var bytes: [UInt8] = []
+    while bytes.count < Int(count) {
+        // Long report: 16 chars per round trip instead of 3.
+        guard let chunk = try? iface.request(index: index, feature: nameIndex, function: 1,
+                                             params: [UInt8(bytes.count)], forceLong: true),
+              !chunk.isEmpty
+        else { break }
+        bytes += chunk
+    }
+    return String(decoding: bytes.prefix(Int(count)), as: UTF8.self)
+}
+
+/// 0x8100 getOnboardMode. A G305 in onboard mode typically ignores 0x1b04 divert.
+func printOnboardMode(_ iface: HIDPPInterface, index: UInt8, feature: UInt8) {
+    guard let mode = (try? iface.request(index: index, feature: feature, function: 2))?.first else {
+        print("    onboard mode: unreadable")
+        return
+    }
+    let label = mode == 0x01 ? "onboard (device profiles)" : mode == 0x02 ? "host" : "unknown"
+    print("    onboard mode: 0x\(hex(mode)) \(label)")
+}
+
+/// 0x2201 getSensorDpi + getSensorDpiList for sensor 0. Read-only.
+func printDPI(_ iface: HIDPPInterface, index: UInt8, feature: UInt8) {
+    guard let current = try? iface.request(index: index, feature: feature, function: 2, params: [0]),
+          current.count >= 5
+    else {
+        print("    dpi: unreadable")
+        return
+    }
+    let value = UInt16(current[1]) << 8 | UInt16(current[2])
+    let fallback = UInt16(current[3]) << 8 | UInt16(current[4])
+    var line = "    dpi: \(value) (default \(fallback))"
+    if let list = try? iface.request(index: index, feature: feature, function: 1, params: [0]) {
+        // Words are DPI values; a word with 0xe000 set is a step marker for the
+        // preceding range. Phase 3 decodes it — here it just gets recorded.
+        let words = stride(from: 1, to: list.count - 1, by: 2)
+            .map { UInt16(list[$0]) << 8 | UInt16(list[$0 + 1]) }
+            .prefix { $0 != 0 }
+        line += " — list \(words.map { "0x\(hex($0))" }.joined(separator: " "))"
+    }
+    print(line)
+}
+
+/// 0x2110 getRatchetControlMode. Read-only.
+func printSmartShift(_ iface: HIDPPInterface, index: UInt8, feature: UInt8) {
+    guard let state = try? iface.request(index: index, feature: feature, function: 0), state.count >= 3 else {
+        print("    smartshift: unreadable")
+        return
+    }
+    let mode = state[0] == 1 ? "freewheel" : state[0] == 2 ? "ratchet" : "unknown"
+    print("    smartshift: mode 0x\(hex(state[0])) \(mode), threshold \(state[1]) (default \(state[2]))")
+}
+
+/// 0x1b04 getCount + getCidInfo for every control. Read-only.
+func readControls(_ iface: HIDPPInterface, index: UInt8, feature: UInt8, version: UInt8) -> [Control] {
+    guard let count = (try? iface.request(index: index, feature: feature, function: 0))?.first, count > 0 else {
+        print("    controls: none reported")
+        return []
+    }
+    var controls: [Control] = []
+    print("    controls (0x1b04 v\(version), \(count)):")
+    for i in 0..<count {
+        guard let payload = try? iface.request(index: index, feature: feature, function: 1, params: [i]),
+              payload.count >= 5
+        else { continue }
+        let control = Control(cid: UInt16(payload[0]) << 8 | UInt16(payload[1]),
+                              taskID: UInt16(payload[2]) << 8 | UInt16(payload[3]),
+                              flags: payload[4])
+        controls.append(control)
+        var traits: [String] = []
+        if control.reprogrammable { traits.append("reprog") }
+        if control.divertable { traits.append("divertable") }
+        if control.persistable { traits.append("persist") }
+        if divertAllowlist.contains(control.cid) { traits.append("allowlisted") }
+        print("      cid 0x\(hex(control.cid)) \(control.name.padding(toLength: 10, withPad: " ", startingAt: 0))"
+              + "task 0x\(hex(control.taskID)) flags 0x\(hex(control.flags)) \(traits.joined(separator: " "))")
+    }
+    return controls
+}
+
+// MARK: - divert test (the only thing here that writes to a device)
+
+/// setCidReporting params. Each capability bit is paired with a "change" bit
+/// one to its left: divert = 0x01, change-divert = 0x02.
+func divertParams(cid: UInt16, on: Bool) -> [UInt8] {
+    [UInt8(cid >> 8), UInt8(cid & 0xff), on ? 0x03 : 0x02, 0, 0, 0]
+}
+
+struct DivertTarget {
+    let iface: HIDPPInterface
+    let index: UInt8
+    let feature: UInt8
+    let cid: UInt16
+}
+
+var diverted: [DivertTarget] = []
+
+func setDivert(_ target: DivertTarget, on: Bool) throws {
+    _ = try target.iface.request(index: target.index, feature: target.feature, function: 3,
+                                 params: divertParams(cid: target.cid, on: on))
+}
+
+func restoreDiverts() {
+    for target in diverted { try? setDivert(target, on: false) }
+    diverted.removeAll()
+}
+
+func divertTestRun(_ devices: [ProbedDevice]) {
+    print("\ndivert test — volatile only; powering the mouse off and on also clears it")
+    for device in devices {
+        guard let feature = device.reprogIndex else { continue }
+        guard let control = divertAllowlist.lazy
+            .compactMap({ cid in device.controls.first { $0.cid == cid && $0.divertable } })
+            .first
+        else {
+            print("  device \(device.index): no allowlisted divertable control")
+            continue
+        }
+        let target = DivertTarget(iface: device.iface, index: device.index, feature: feature, cid: control.cid)
+        do {
+            try setDivert(target, on: true)
+            diverted.append(target)
+            // Read it back: a device may accept setCidReporting and ignore it.
+            let readback = try target.iface.request(index: target.index, feature: target.feature, function: 2,
+                                                    params: [UInt8(target.cid >> 8), UInt8(target.cid & 0xff)])
+            let stuck = readback.count >= 3 && readback[2] & 0x01 != 0
+            print("  device \(device.index): diverted cid 0x\(hex(control.cid)) (\(control.name)) — "
+                  + "read back flags 0x\(hex(readback.count >= 3 ? readback[2] : 0)) \(stuck ? "divert set" : "DIVERT NOT SET")")
+        } catch {
+            print("  device \(device.index): divert failed: \(error)")
+        }
+    }
+    guard !diverted.isEmpty else {
+        print("  nothing diverted")
+        return
+    }
+
+    // A POSIX signal handler cannot do runloop-pumped HID I/O, and atexit never
+    // runs on SIGKILL — so restore from a dispatch source, and say so in the
+    // output for the case where neither runs.
+    signal(SIGINT, SIG_IGN)
+    signal(SIGTERM, SIG_IGN)
+    let sources = [SIGINT, SIGTERM].map { sig -> DispatchSourceSignal in
+        let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+        source.setEventHandler {
+            restoreDiverts()
+            print("\n  restored")
+            exit(1)
+        }
+        source.resume()
+        return source
+    }
+    defer { sources.forEach { $0.cancel() } }
+
+    print("  press the diverted buttons now (20s)…")
+    let deadline = Date().addingTimeInterval(20)
+    var seen = 0
+    repeat {
+        for target in uniqueInterfaces(diverted) {
+            target.drain { report in
+                if debugReports { print("    rx \(report.map(hex).joined(separator: " "))") }
+                guard report.count >= 7, let match = diverted.first(where: {
+                    $0.index == report[1] && $0.feature == report[2]
+                }) else { return }
+                let cids = stride(from: 4, to: report.count - 1, by: 2)
+                    .map { UInt16(report[$0]) << 8 | UInt16(report[$0 + 1]) }
+                    .filter { $0 != 0 }
+                seen += 1
+                print("    device \(match.index): "
+                      + (cids.isEmpty ? "release" : cids.map { "0x\(hex($0)) \(controlNames[$0] ?? "?")" }.joined(separator: " ")))
+            }
+        }
+        CFRunLoopRunInMode(.defaultMode, 0.05, true)
+    } while Date() < deadline
+
+    restoreDiverts()
+    print("  restored. notifications seen: \(seen)")
+    print(seen > 0
+          ? "  divert works — per-mouse identity can come from HID++, no tap needed for these buttons"
+          : "  no notifications — divert did not hold (check onboard mode above)")
+}
+
+func uniqueInterfaces(_ targets: [DivertTarget]) -> [HIDPPInterface] {
+    var seen: Set<ObjectIdentifier> = []
+    return targets.compactMap { seen.insert(ObjectIdentifier($0.iface)).inserted ? $0.iface : nil }
+}
+
+// MARK: - selftest
+
+func selftest() {
+    let shortReq = HIDPP.encode(index: 1, feature: 0x00, function: 1, params: [0, 0, 0xaa])
+    precondition(shortReq == [0x10, 0x01, 0x00, 0x1f, 0x00, 0x00, 0xaa], "short request layout")
+
+    let longReq = HIDPP.encode(index: 2, feature: 0x07, function: 3, params: [1, 2, 3, 4])
+    precondition(longReq.count == 20 && longReq[0] == 0x11 && longReq[3] == 0x3f, "long request layout")
+
+    let forced = HIDPP.encode(index: 1, feature: 0x05, function: 1, params: [0], forceLong: true)
+    precondition(forced.count == 20 && forced[0] == 0x11 && forced[4] == 0, "forceLong")
+
+    let reply: [UInt8] = [0x10, 0x01, 0x00, 0x1f, 0x04, 0x02, 0xaa]
+    precondition(try! HIDPP.match(reply, index: 1, feature: 0x00, function: 1) == [0x04, 0x02, 0xaa], "payload")
+    precondition(try! HIDPP.match(reply, index: 2, feature: 0x00, function: 1) == nil, "other device index")
+    precondition(try! HIDPP.match(reply, index: 1, feature: 0x05, function: 1) == nil, "other feature")
+
+    // Same framing, different code namespaces: 0x08 is "busy" in 2.0 and
+    // "unknown device" in 1.0 — the answer an unpaired index gives.
+    for (marker, expected) in [(UInt8(0xff), "2.0"), (UInt8(0x8f), "1.0")] {
+        let err: [UInt8] = [0x10, 0x01, marker, 0x00, 0x1f, 0x08, 0x00]
+        do {
+            _ = try HIDPP.match(err, index: 1, feature: 0x00, function: 1)
+            fatalError("error report 0x\(hex(marker)) should throw")
+        } catch let error as HIDPP.DeviceError {
+            precondition(error.code == 0x08 && error.description.contains(expected), "error \(expected)")
+        } catch {
+            fatalError("wrong error type")
+        }
+    }
+
+    precondition(divertParams(cid: 0x0053, on: true) == [0x00, 0x53, 0x03, 0, 0, 0], "divert on")
+    precondition(divertParams(cid: 0x0053, on: false) == [0x00, 0x53, 0x02, 0, 0, 0], "divert off")
+
+    let control = Control(cid: 0x53, taskID: 0x34, flags: 0x33)
+    precondition(control.reprogrammable && control.divertable && !control.persistable, "control flags")
+
+    print("selftest ok")
+}
+
+// MARK: - entry point
+// Last on purpose: globals in main.swift initialize in source order, so the
+// dispatch has to run after them.
+
+let args = Array(CommandLine.arguments.dropFirst())
+switch args.first {
+case "probe": probe(divertTest: args.contains("--divert-test"))
+case "selftest": selftest()
+default:
+    print("usage: whisker probe [--divert-test] | selftest")
+    exit(2)
+}
