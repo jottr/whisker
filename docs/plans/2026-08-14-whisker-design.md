@@ -54,22 +54,25 @@ One Swift binary (`whisker`), built with SwiftPM. Components:
   device index, so identity is free and no event tap is involved at all.
 
   *G305*: **does not implement 0x1b04** — nothing to divert. Its buttons
-  only exist as ordinary HID events, so they need a CGEventTap plus a way
-  to attribute them. Two candidates, undecided:
-  1. IOHIDManager `RegisterInputValueCallback` on the Lightspeed receiver's
-     own mouse interface. That receiver hosts exactly one device, so a
-     button there *is* the G305 — no inference. Costs an Input Monitoring
-     grant.
-  2. 0x8110 MOUSE_BUTTON_SPY, which the G305 does implement: button state
-     as HID++ notifications over the vendor page, so no TCC grant. Poorly
-     documented; needs its own probe.
+  arrive as ordinary CGEvents, so a CGEventTap suppresses them and posts
+  the bound action instead. Attribution comes from the event itself:
+  `CGEventField(87)` carries the IOKit registry ID of the service that
+  produced it. That ID is not the HID interface but a service below it, so
+  whisker maps the whole registry subtree under each receiver's mouse
+  interface and looks the sender up there. Verified: the G305 resolves to
+  046d:c53f and the MX2S to 046d:c52b, and an MX2S press cannot fire a G305
+  binding.
 
-  Both are correlation (the tap still does the suppressing); neither is the
-  discarded by-elimination trick, which assumed a `CGEvent` could be
-  attributed by what it is *not*. It cannot: a `CGEvent` carries no device
-  identity (`kCGEventSourceUnixProcessID` is 0 for HID-originated events,
-  `kCGMouseEventSubtype` is tablet-vs-mouse), and the inference breaks with
-  a trackpad present, at startup, and during reconnect windows.
+  This is identity, not inference. The discarded alternative assumed a
+  `CGEvent` could be attributed by what it is *not* ("whatever is left at
+  the tap must be the G305"), which breaks with a trackpad present, at
+  startup, and during reconnect windows. Field 87 needs no permission
+  beyond the Accessibility grant the tap already requires, which is why
+  neither the Input Monitoring fallback nor 0x8110 button spy was built.
+
+  Granularity is the receiver, not the paired device: a Unifying receiver
+  hosting two configured mice cannot tell them apart this way, so whisker
+  refuses to attribute events from it rather than guessing.
 - **Dispatcher** — frontmost-app watcher (NSWorkspace) selects the active
   profile from the config; button events (from tap or HID++ stream) map to
   actions: synthetic key strokes, synthetic mouse buttons (with drag
@@ -170,10 +173,9 @@ nothing broken.
    is ratchet at threshold n (0x2110 setRatchetControlMode, mode 1 / 2).
    Writes are confined to a **(feature, function) allowlist** enforced at a
    single choke point; a call for anything else traps. **Done.**
-4. **Tap + G305** — CGEventTap for buttons that cannot be diverted, plus
-   whichever attribution mechanism wins (receiver-scoped IOHIDManager, or
-   0x8110 button spy), plus drag retyping (`mouseMoved` -> `otherMouseDragged`
-   while a synthetic button is held), which only a tap can do.
+4. **Tap + G305** — CGEventTap for buttons that cannot be diverted,
+   attributed by the event's sender field, plus drag retyping, which only a
+   tap can do. **Done.**
 5. **Hardening** — LaunchAgent, backoff restart, probe assertions as a
    `just check`, README recovery notes, signing recipe.
 
@@ -203,6 +205,15 @@ Hardware, both mice awake:
 - SmartShift's threshold survives a mode change, so restoring the mode
   alone is not a restore: whisker captures both bytes at attach and writes
   both back (verified freewheel/12 -> ratchet/20 -> freewheel/12).
+- `CGEventField(87)` on a mouse-button event carries the registry ID of a
+  service *beneath* the HID interface (4295193104 against the c53f
+  interface's 4295193091), so matching it means walking each receiver's
+  service subtree, not comparing device IDs.
+- Suppressing a button-down at the CGEvent layer does not clear the
+  physical button: macOS keeps emitting `otherMouseDragged` for it. Drag
+  retyping therefore has to rewrite `otherMouseDragged` as well as
+  `mouseMoved` — the first version only handled the latter and silently did
+  nothing, which is exactly the CAD-orbit case the tool exists for.
 - Opening the 0xff00 interface and doing SetReport / input reports raises no
   permission prompt. TCC question closed.
 - macOS delivers input reports with the report ID as byte 0. The insert-if-
@@ -217,10 +228,9 @@ Hardware, both mice awake:
 
 ## Open questions
 
-1. G305 button attribution: 0x8110 MOUSE_BUTTON_SPY (no TCC grant, poorly
-   documented) or a receiver-scoped IOHIDManager (documented, costs Input
-   Monitoring)? Decide at the start of phase 4; probing 0x8110 is cheap and
-   read-only, so try that first.
+1. Two configured mice on one Unifying receiver cannot be told apart for
+   undivertable buttons (see "Button source"). Only matters for a mouse
+   without 0x1b04 sharing a receiver, which is not the current hardware.
 2. Bluetooth path for the MX2S (0xff43) — support later, or require a
    Unifying receiver permanently?
 3. Config GUI — deferred; the TOML file is the interface for now.

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import IOKit.hid
 
@@ -327,6 +328,63 @@ func uniqueInterfaces(_ targets: [DivertTarget]) -> [HIDPPInterface] {
     return targets.compactMap { seen.insert(ObjectIdentifier($0.iface)).inserted ? $0.iface : nil }
 }
 
+// MARK: - tap probe
+
+/// Boxes the sender map so the C tap callback can reach it through userInfo.
+final class Resolver {
+    let senders: [UInt16: Set<Int64>]
+
+    init(senders: [UInt16: Set<Int64>]) { self.senders = senders }
+
+    func owner(_ sender: Int64) -> String {
+        senders.first { $0.value.contains(sender) }.map { "046d:\(hex($0.key))" } ?? "unknown"
+    }
+}
+
+/// Does a mouse-button CGEvent say which device produced it? Field 87 is
+/// documented only by folklore: it should carry the IOKit registry ID of the
+/// originating HID service. If it does, phase 4 gets per-mouse identity from
+/// the tap itself — no second permission grant, no timing correlation.
+func tapProbe() {
+    let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+    IOHIDManagerSetDeviceMatching(manager, [kIOHIDVendorIDKey: 0x046d] as CFDictionary)
+    IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+    _ = manager
+    let resolver = Resolver(senders: senderIDs())
+    print("sender IDs by receiver (the whole service subtree under each mouse interface):")
+    for (product, ids) in resolver.senders.sorted(by: { $0.key < $1.key }) {
+        print("  046d:\(hex(product)): \(ids.sorted().map(String.init).joined(separator: " "))")
+    }
+
+    let mask = (1 << CGEventType.otherMouseDown.rawValue)
+        | (1 << CGEventType.otherMouseUp.rawValue)
+        | (1 << CGEventType.otherMouseDragged.rawValue)
+    // Tail placement: this has to see what a running whisker already rewrote,
+    // which is how drag retyping gets observed rather than assumed.
+    guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap,
+                                      options: .listenOnly, eventsOfInterest: CGEventMask(mask),
+                                      callback: { _, type, event, refcon in
+                                          guard type != .otherMouseUp, let refcon else {
+                                              return Unmanaged.passUnretained(event)
+                                          }
+                                          let resolve = Unmanaged<Resolver>.fromOpaque(refcon).takeUnretainedValue()
+                                          let button = event.getIntegerValueField(.mouseEventButtonNumber)
+                                          let sender = event.getIntegerValueField(senderField)
+                                          let kind = type == .otherMouseDragged ? "drag" : "down"
+                                          print("  \(kind) button \(button) sender \(sender) → \(resolve.owner(sender))")
+                                          return Unmanaged.passUnretained(event)
+                                      }, userInfo: Unmanaged.passUnretained(resolver).toOpaque())
+    else {
+        print("tap creation failed — is Accessibility granted to whatever runs whisker?")
+        return
+    }
+    let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+    CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
+    CGEvent.tapEnable(tap: tap, enable: true)
+    print("press the extra buttons on both mice (30s)…")
+    CFRunLoopRunInMode(.defaultMode, 30, false)
+}
+
 // MARK: - selftest
 
 func selftest() {
@@ -420,6 +478,7 @@ func selftest() {
 
 let args = Array(CommandLine.arguments.dropFirst())
 switch args.first {
+case "probe" where args.contains("--tap"): tapProbe()
 case "probe": probe(divertTest: args.contains("--divert-test"))
 case "run":
     let flag = args.firstIndex(of: "--config").map { $0 + 1 } ?? args.count

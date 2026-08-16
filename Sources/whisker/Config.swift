@@ -40,10 +40,24 @@ let eventSource: CGEventSource? = {
     return source
 }()
 
+/// Synthetic input whisker is currently holding down. The tap needs the
+/// buttons to retype movement into drags, and every exit path needs both so a
+/// mouse that dies mid-press does not leave a key or button stuck.
+var heldButtons: [Int64] = []
+var heldKeys: [CGKeyCode] = []
+
+func releaseSynthetic() {
+    for key in heldKeys { post(key: key, flags: [], down: false) }
+    for raw in heldButtons {
+        if let button = CGMouseButton(rawValue: UInt32(raw)) { post(button: button, flags: [], down: false) }
+    }
+}
+
 func post(key code: CGKeyCode, flags: CGEventFlags, down: Bool) {
     guard let event = CGEvent(keyboardEventSource: eventSource, virtualKey: code, keyDown: down) else { return }
     event.flags = flags
     event.post(tap: .cghidEventTap)
+    if down { heldKeys.append(code) } else { heldKeys.removeAll { $0 == code } }
 }
 
 func post(button: CGMouseButton, flags: CGEventFlags, down: Bool) {
@@ -60,6 +74,8 @@ func post(button: CGMouseButton, flags: CGEventFlags, down: Bool) {
     event.flags = flags
     event.setIntegerValueField(.mouseEventClickState, value: 1)
     event.post(tap: .cghidEventTap)
+    let raw = Int64(button.rawValue)
+    if down { heldButtons.append(raw) } else { heldButtons.removeAll { $0 == raw } }
 }
 
 // MARK: - key names

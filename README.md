@@ -23,10 +23,11 @@ need both. Whisker replaces the subset that matters:
 
 ## Status
 
-Per-app DPI and scroll-wheel mode work on any HID++ 2.0 mouse that exposes
-them. Per-app button remapping works on mice that support HID++ button
-diversion (0x1b04) — the MX Master 2S does. The G305 does not implement 0x1b04
-at all, so its buttons need an event tap, which is not built yet.
+Per-app button remapping and per-app DPI / scroll-wheel mode both work. Buttons
+are taken over by HID++ diversion where the mouse supports it (the MX Master 2S
+does) and by an event tap where it does not (the G305 has no 0x1b04) — the tap
+tells the mice apart by the event's own sender field, so a binding for one
+mouse never fires from the other.
 
 ```sh
 just check                 # build + selftest
@@ -56,9 +57,14 @@ Anything you don't set keeps whatever the mouse had when whisker started, and
 that is what it gets back when whisker exits. Device writes wait until no
 diverted button is held, so a setting never changes under a drag.
 
-Posting synthetic keys and clicks needs an Accessibility grant for whatever
-runs whisker; it says so on start if the grant is missing. Reading and writing
-the mouse itself needs no permission at all.
+Posting synthetic keys and clicks, and the event tap, need an Accessibility
+grant for whatever runs whisker; it says so on start if the grant is missing.
+Reading and writing the mouse itself needs no permission at all, and Input
+Monitoring is never required.
+
+Binding a button to `{ button = "middle" }` also makes movement while it is
+held arrive as a middle-button *drag*, so apps that orbit or pan on middle-drag
+(Fusion 360 and friends) work.
 
 A mouse must be awake — a sleeping one answers "unreachable", so click a button
 first. If whisker is SIGKILLed, diverted buttons stay dead until the mouse is

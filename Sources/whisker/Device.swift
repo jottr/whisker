@@ -133,6 +133,9 @@ func writeOnboardMode(_ iface: HIDPPInterface, index: UInt8, feature: UInt8, mod
 var restorers: [String: () -> Void] = [:]
 
 func restoreAll() {
+    // Synthetic input first: a key or button whisker is holding must not
+    // outlive it, or the desktop is left with a stuck modifier.
+    releaseSynthetic()
     for restore in restorers.values { restore() }
     restorers.removeAll()
     restoreDiverts()

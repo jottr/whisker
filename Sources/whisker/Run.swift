@@ -52,6 +52,10 @@ final class Runner {
     private var nextScan = Date.distantPast
     private var nextAppCheck = Date.distantPast
     private var frontmost: String?
+    private var tap: EventTap?
+    /// CGEvent sender ID -> alias, for buttons that arrive as ordinary events
+    /// because the mouse cannot divert them.
+    private var senderAliases: [Int64: String] = [:]
     /// Devices no alias matches. Without this, every scan re-reads the name of
     /// every mouse whisker does not manage.
     private var ignored: Set<String> = []
@@ -64,6 +68,27 @@ final class Runner {
     }
 
     func loop() -> Never {
+        // Attach before the tap exists, or the first press arrives with no
+        // sender map to resolve it against and gets passed through.
+        attach()
+        // The tap covers buttons no mouse can divert, and retypes movement
+        // into drags while a synthetic button is held. Both need Accessibility.
+        if AXIsProcessTrusted() {
+            tap = EventTap { [weak self] sender, button in
+                guard let self else { return nil }
+                let alias = senderAliases[sender]
+                let name = tapButtonNames[button]
+                let action = alias.flatMap { alias in
+                    name.flatMap { self.config.action(bundleID: self.frontmost, alias: alias, button: $0) }
+                }
+                if debugReports {
+                    print("tap: sender \(sender) → \(alias ?? "unknown") button \(name ?? "\(button)")"
+                          + " → \(action == nil ? "passed through" : "bound")")
+                }
+                return action
+            }
+            if tap == nil { print("event tap could not be created") }
+        }
         while true {
             let now = Date()
             if now >= nextScan {
@@ -89,6 +114,31 @@ final class Runner {
     // MARK: attaching
 
     private func attach() {
+        let before = mice.count
+        attachNew()
+        if mice.count != before { mapSenders() }
+    }
+
+    /// Which mouse a tap event came from. The sender field identifies the
+    /// receiver's service subtree, not the paired device, so this is only
+    /// unambiguous while one configured mouse sits on a receiver — true for a
+    /// Lightspeed dongle, and for a Unifying receiver with one configured mouse.
+    private func mapSenders() {
+        let senders = senderIDs()
+        var aliasesByReceiver: [UInt16: Set<String>] = [:]
+        for mouse in mice { aliasesByReceiver[mouse.iface.productID, default: []].insert(mouse.alias) }
+        senderAliases = [:]
+        for (product, aliases) in aliasesByReceiver {
+            guard aliases.count == 1, let alias = aliases.first else {
+                print("receiver 046d:\(hex(product)) has \(aliases.count) configured mice, so its "
+                      + "undivertable buttons cannot be told apart; they are left alone")
+                continue
+            }
+            for id in senders[product] ?? [] { senderAliases[id] = alias }
+        }
+    }
+
+    private func attachNew() {
         for iface in interfaces {
             for index in UInt8(1)...6 {
                 let slot = "\(ObjectIdentifier(iface))-\(index)"
@@ -151,7 +201,7 @@ final class Runner {
         guard let feature = mouse.features[0x1b04] else {
             let buttons = config.buttons(alias: mouse.alias)
             if !buttons.isEmpty {
-                print("\(mouse.name): no 0x1b04, so its buttons cannot be diverted (phase 4)")
+                print("\(mouse.name): no 0x1b04, so its buttons go through the event tap instead")
             }
             return
         }
@@ -187,6 +237,7 @@ final class Runner {
         }
         diverted.removeAll { $0.iface === iface && $0.index == index }
         mice.removeAll { $0.iface === iface && $0.index == index }
+        mapSenders()
     }
 
     // MARK: device state
