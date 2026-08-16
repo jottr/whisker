@@ -9,3 +9,6 @@ check: build
 
 probe *ARGS:
     swift run whisker probe {{ARGS}}
+
+run *ARGS:
+    swift run whisker run {{ARGS}}

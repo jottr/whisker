@@ -154,7 +154,7 @@ func probeDevice(_ iface: HIDPPInterface, index: UInt8, version: String) -> Prob
     if let smart = table[0x2110] { printSmartShift(iface, index: index, feature: smart.index) }
     if let reprog = table[0x1b04] {
         probed.reprogIndex = reprog.index
-        probed.controls = readControls(iface, index: index, feature: reprog.index, version: reprog.version)
+        probed.controls = printControls(iface, index: index, feature: reprog.index, version: reprog.version)
     }
     return probed
 }
@@ -227,21 +227,28 @@ func printSmartShift(_ iface: HIDPPInterface, index: UInt8, feature: UInt8) {
 }
 
 /// 0x1b04 getCount + getCidInfo for every control. Read-only.
-func readControls(_ iface: HIDPPInterface, index: UInt8, feature: UInt8, version: UInt8) -> [Control] {
+func controls(_ iface: HIDPPInterface, index: UInt8, feature: UInt8) -> [Control] {
     guard let count = (try? iface.request(index: index, feature: feature, function: 0))?.first, count > 0 else {
+        return []
+    }
+    return (0..<count).compactMap { i in
+        guard let payload = try? iface.request(index: index, feature: feature, function: 1, params: [i]),
+              payload.count >= 5
+        else { return nil }
+        return Control(cid: UInt16(payload[0]) << 8 | UInt16(payload[1]),
+                       taskID: UInt16(payload[2]) << 8 | UInt16(payload[3]),
+                       flags: payload[4])
+    }
+}
+
+func printControls(_ iface: HIDPPInterface, index: UInt8, feature: UInt8, version: UInt8) -> [Control] {
+    let found = controls(iface, index: index, feature: feature)
+    guard !found.isEmpty else {
         print("    controls: none reported")
         return []
     }
-    var controls: [Control] = []
-    print("    controls (0x1b04 v\(version), \(count)):")
-    for i in 0..<count {
-        guard let payload = try? iface.request(index: index, feature: feature, function: 1, params: [i]),
-              payload.count >= 5
-        else { continue }
-        let control = Control(cid: UInt16(payload[0]) << 8 | UInt16(payload[1]),
-                              taskID: UInt16(payload[2]) << 8 | UInt16(payload[3]),
-                              flags: payload[4])
-        controls.append(control)
+    print("    controls (0x1b04 v\(version), \(found.count)):")
+    for control in found {
         var traits: [String] = []
         if control.reprogrammable { traits.append("reprog") }
         if control.divertable { traits.append("divertable") }
@@ -250,35 +257,10 @@ func readControls(_ iface: HIDPPInterface, index: UInt8, feature: UInt8, version
         print("      cid 0x\(hex(control.cid)) \(control.name.padding(toLength: 10, withPad: " ", startingAt: 0))"
               + "task 0x\(hex(control.taskID)) flags 0x\(hex(control.flags)) \(traits.joined(separator: " "))")
     }
-    return controls
+    return found
 }
 
 // MARK: - divert test (the only thing here that writes to a device)
-
-/// setCidReporting params. Each capability bit is paired with a "change" bit
-/// one to its left: divert = 0x01, change-divert = 0x02.
-func divertParams(cid: UInt16, on: Bool) -> [UInt8] {
-    [UInt8(cid >> 8), UInt8(cid & 0xff), on ? 0x03 : 0x02, 0, 0, 0]
-}
-
-struct DivertTarget {
-    let iface: HIDPPInterface
-    let index: UInt8
-    let feature: UInt8
-    let cid: UInt16
-}
-
-var diverted: [DivertTarget] = []
-
-func setDivert(_ target: DivertTarget, on: Bool) throws {
-    _ = try target.iface.request(index: target.index, feature: target.feature, function: 3,
-                                 params: divertParams(cid: target.cid, on: on))
-}
-
-func restoreDiverts() {
-    for target in diverted { try? setDivert(target, on: false) }
-    diverted.removeAll()
-}
 
 func divertTestRun(_ devices: [ProbedDevice]) {
     print("\ndivert test — volatile only; powering the mouse off and on also clears it")
@@ -293,8 +275,7 @@ func divertTestRun(_ devices: [ProbedDevice]) {
         }
         let target = DivertTarget(iface: device.iface, index: device.index, feature: feature, cid: control.cid)
         do {
-            try setDivert(target, on: true)
-            diverted.append(target)
+            try divert(target)
             // Read it back: a device may accept setCidReporting and ignore it.
             let readback = try target.iface.request(index: target.index, feature: target.feature, function: 2,
                                                     params: [UInt8(target.cid >> 8), UInt8(target.cid & 0xff)])
@@ -310,21 +291,7 @@ func divertTestRun(_ devices: [ProbedDevice]) {
         return
     }
 
-    // A POSIX signal handler cannot do runloop-pumped HID I/O, and atexit never
-    // runs on SIGKILL — so restore from a dispatch source, and say so in the
-    // output for the case where neither runs.
-    signal(SIGINT, SIG_IGN)
-    signal(SIGTERM, SIG_IGN)
-    let sources = [SIGINT, SIGTERM].map { sig -> DispatchSourceSignal in
-        let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-        source.setEventHandler {
-            restoreDiverts()
-            print("\n  restored")
-            exit(1)
-        }
-        source.resume()
-        return source
-    }
+    let sources = restoreOnSignal()
     defer { sources.forEach { $0.cancel() } }
 
     print("  press the diverted buttons now (20s)…")
@@ -397,6 +364,28 @@ func selftest() {
     let control = Control(cid: 0x53, taskID: 0x34, flags: 0x33)
     precondition(control.reprogrammable && control.divertable && !control.persistable, "control flags")
 
+    let config = try! parseConfig("""
+    [mouse.mx2s]
+    match = "MX Master 2S"
+
+    [defaults.mx2s]
+    back = { button = "middle" }
+
+    [app."com.apple.Safari".mx2s]
+    back = { key = "a", mods = ["cmd"] }
+    nosuchbutton = { key = "a" }
+    """)
+    precondition(config.mice["mx2s"] == "MX Master 2S", "mouse alias")
+    precondition(config.buttons(alias: "mx2s") == ["back"], "buttons to divert")
+    precondition(config.problems.count == 1, "one problem: the unknown button name")
+
+    // The app binding wins where it applies; the default covers everywhere else.
+    guard case .key(_, let flags)? = config.action(bundleID: "com.apple.Safari", alias: "mx2s", button: "back"),
+          flags.contains(.maskCommand),
+          case .button? = config.action(bundleID: "com.other.app", alias: "mx2s", button: "back"),
+          config.action(bundleID: nil, alias: "mx2s", button: "forward") == nil
+    else { fatalError("action resolution") }
+
     print("selftest ok")
 }
 
@@ -407,8 +396,11 @@ func selftest() {
 let args = Array(CommandLine.arguments.dropFirst())
 switch args.first {
 case "probe": probe(divertTest: args.contains("--divert-test"))
+case "run":
+    let flag = args.firstIndex(of: "--config").map { $0 + 1 } ?? args.count
+    run(configPath: flag < args.count ? args[flag] : defaultConfigPath())
 case "selftest": selftest()
 default:
-    print("usage: whisker probe [--divert-test] | selftest")
+    print("usage: whisker run [--config <path>] | probe [--divert-test] | selftest")
     exit(2)
 }

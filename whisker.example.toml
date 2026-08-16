@@ -1,0 +1,29 @@
+# whisker — per-app mouse buttons. Copy to ~/.config/whisker/whisker.toml.
+# Edits apply within a few seconds; no restart.
+
+# An alias for a physical mouse. `match` is any substring of the name that
+# `whisker probe` prints for it.
+[mouse.mx2s]
+match = "MX Master 2S"
+
+# Applies wherever an app section below does not override it. A button named
+# anywhere in this file gets diverted; in apps with no binding it falls back to
+# the ordinary button it would have been.
+[defaults.mx2s]
+gesture = { run = "open -a 'Mission Control'" }
+
+# Bundle identifiers: osascript -e 'id of app "Safari"'
+[app."com.apple.Safari".mx2s]
+back = { key = "[", mods = ["cmd"] }
+forward = { key = "]", mods = ["cmd"] }
+
+[app."com.mitchellh.ghostty".mx2s]
+back = { key = "[", mods = ["cmd", "shift"] }
+forward = { key = "]", mods = ["cmd", "shift"] }
+
+# Buttons: back, forward, middle, gesture (whatever `whisker probe` lists as
+# divertable). Actions: key = "…", button = "left|right|middle", run = "…",
+# each with optional mods = ["cmd", "shift", "alt", "ctrl", "fn"].
+[app."com.autodesk.fusion360".mx2s]
+back = { button = "middle", mods = ["shift"] }  # orbit
+forward = { button = "middle" }                 # pan

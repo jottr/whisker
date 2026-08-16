@@ -1,0 +1,240 @@
+import AppKit
+import Carbon.HIToolbox
+import Foundation
+import TOMLKit
+
+/// What a diverted button does. `press()` performs the press and hands back
+/// the matching release, which the dispatcher latches until the button is let
+/// go — so the action resolved at button-down is the one that gets released,
+/// even if the frontmost app changed meanwhile.
+enum Action {
+    case key(CGKeyCode, CGEventFlags)
+    case button(CGMouseButton, CGEventFlags)
+    case run(String)
+
+    func press() -> (() -> Void)? {
+        switch self {
+        case .key(let code, let flags):
+            post(key: code, flags: flags, down: true)
+            return { post(key: code, flags: flags, down: false) }
+        case .button(let button, let flags):
+            post(button: button, flags: flags, down: true)
+            return { post(button: button, flags: flags, down: false) }
+        case .run(let command):
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", command]
+            try? process.run()
+            return nil
+        }
+    }
+}
+
+/// Stamped so phase 4's event tap can recognise our own events and pass them
+/// through instead of remapping them again.
+let whiskerStamp: Int64 = 0x7768_6b72  // "whkr"
+
+let eventSource: CGEventSource? = {
+    let source = CGEventSource(stateID: .hidSystemState)
+    source?.userData = whiskerStamp
+    return source
+}()
+
+func post(key code: CGKeyCode, flags: CGEventFlags, down: Bool) {
+    guard let event = CGEvent(keyboardEventSource: eventSource, virtualKey: code, keyDown: down) else { return }
+    event.flags = flags
+    event.post(tap: .cghidEventTap)
+}
+
+func post(button: CGMouseButton, flags: CGEventFlags, down: Bool) {
+    let type: CGEventType
+    switch button {
+    case .left: type = down ? .leftMouseDown : .leftMouseUp
+    case .right: type = down ? .rightMouseDown : .rightMouseUp
+    default: type = down ? .otherMouseDown : .otherMouseUp
+    }
+    let location = CGEvent(source: nil)?.location ?? .zero
+    guard let event = CGEvent(mouseEventSource: eventSource, mouseType: type,
+                              mouseCursorPosition: location, mouseButton: button)
+    else { return }
+    event.flags = flags
+    event.setIntegerValueField(.mouseEventClickState, value: 1)
+    event.post(tap: .cghidEventTap)
+}
+
+// MARK: - key names
+
+/// Character -> the keystroke that types it on the *current* layout, so
+/// `key = "["` means whatever key actually produces "[" here. On layouts where
+/// a character needs a modifier (on German, "[" is option-5) the modifier comes
+/// back with the keycode and gets merged into the binding's own mods.
+let keyCodesByCharacter: [String: (code: CGKeyCode, flags: CGEventFlags)] = {
+    guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+          let pointer = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
+    else { return [:] }
+    let data = Unmanaged<CFData>.fromOpaque(pointer).takeUnretainedValue()
+    guard let bytes = CFDataGetBytePtr(data) else { return [:] }
+    let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
+
+    // UCKeyTranslate wants the Carbon modifier word shifted down a byte.
+    let states: [(UInt32, CGEventFlags)] = [
+        (0, []),
+        (UInt32(shiftKey >> 8), .maskShift),
+        (UInt32(optionKey >> 8), .maskAlternate),
+        (UInt32((shiftKey | optionKey) >> 8), [.maskShift, .maskAlternate]),
+    ]
+    var map: [String: (code: CGKeyCode, flags: CGEventFlags)] = [:]
+    for (state, flags) in states {
+        for code in UInt16(0)..<128 {
+            var deadKeys: UInt32 = 0
+            var characters = [UniChar](repeating: 0, count: 4)
+            var length = 0
+            let status = UCKeyTranslate(layout, code, UInt16(kUCKeyActionDisplay), state,
+                                        UInt32(LMGetKbdType()), UInt32(kUCKeyTranslateNoDeadKeysBit),
+                                        &deadKeys, characters.count, &length, &characters)
+            guard status == noErr, length > 0 else { continue }
+            let character = String(utf16CodeUnits: characters, count: length)
+            // Unmodified wins, since the states are tried in that order.
+            if map[character] == nil { map[character] = (CGKeyCode(code), flags) }
+        }
+    }
+    return map
+}()
+
+let namedKeys: [String: CGKeyCode] = [
+    "tab": 0x30, "space": 0x31, "return": 0x24, "enter": 0x24, "escape": 0x35, "esc": 0x35,
+    "delete": 0x33, "backspace": 0x33, "forward-delete": 0x75,
+    "left": 0x7b, "right": 0x7c, "down": 0x7d, "up": 0x7e,
+    "home": 0x73, "end": 0x77, "pageup": 0x74, "pagedown": 0x79,
+    "f1": 0x7a, "f2": 0x78, "f3": 0x63, "f4": 0x76, "f5": 0x60, "f6": 0x61,
+    "f7": 0x62, "f8": 0x64, "f9": 0x65, "f10": 0x6d, "f11": 0x67, "f12": 0x6f,
+]
+
+let modifierFlags: [String: CGEventFlags] = [
+    "cmd": .maskCommand, "command": .maskCommand,
+    "shift": .maskShift,
+    "alt": .maskAlternate, "option": .maskAlternate, "opt": .maskAlternate,
+    "ctrl": .maskControl, "control": .maskControl,
+    "fn": .maskSecondaryFn,
+]
+
+let mouseButtons: [String: CGMouseButton] = [
+    "left": .left, "right": .right, "middle": .center,
+]
+
+/// Button name -> control ID, inverted from the probe's table so there is one
+/// vocabulary for both commands.
+let cidsByName: [String: UInt16] = Dictionary(uniqueKeysWithValues: controlNames.map { ($1, $0) })
+
+// MARK: - config
+
+struct Config {
+    /// alias -> substring matched against the device's HID++ name.
+    var mice: [String: String] = [:]
+    /// alias -> button -> action.
+    var defaults: [String: [String: Action]] = [:]
+    /// bundle id -> alias -> button -> action.
+    var apps: [String: [String: [String: Action]]] = [:]
+    var problems: [String] = []
+
+    func action(bundleID: String?, alias: String, button: String) -> Action? {
+        if let bundleID, let action = apps[bundleID]?[alias]?[button] { return action }
+        return defaults[alias]?[button]
+    }
+
+    /// Every button named anywhere for this mouse — exactly what to divert.
+    func buttons(alias: String) -> Set<String> {
+        var names = Set(defaults[alias]?.keys ?? [:].keys)
+        for (_, aliases) in apps { names.formUnion(aliases[alias]?.keys ?? [:].keys) }
+        return names
+    }
+}
+
+func defaultConfigPath() -> String {
+    let base = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]
+        ?? NSHomeDirectory() + "/.config"
+    return base + "/whisker/whisker.toml"
+}
+
+func loadConfig(_ path: String) throws -> Config {
+    try parseConfig(String(contentsOfFile: path, encoding: .utf8))
+}
+
+func parseConfig(_ text: String) throws -> Config {
+    let root = try TOMLTable(string: text)
+    var config = Config()
+
+    for (alias, value) in root["mouse"]?.table ?? TOMLTable() {
+        guard let match = value.table?["match"]?.string else {
+            config.problems.append("[mouse.\(alias)] needs a match = \"…\" line")
+            continue
+        }
+        config.mice[alias] = match
+    }
+    if config.mice.isEmpty {
+        config.problems.append("no [mouse.<alias>] section; nothing can be matched to a device")
+    }
+
+    for (alias, value) in root["defaults"]?.table ?? TOMLTable() {
+        config.defaults[alias] = parseBindings(value.table, at: "defaults.\(alias)", into: &config)
+    }
+    for (bundleID, value) in root["app"]?.table ?? TOMLTable() {
+        var aliases: [String: [String: Action]] = [:]
+        for (alias, bindings) in value.table ?? TOMLTable() {
+            aliases[alias] = parseBindings(bindings.table, at: "app.\"\(bundleID)\".\(alias)", into: &config)
+        }
+        config.apps[bundleID] = aliases
+    }
+    return config
+}
+
+private func parseBindings(_ table: TOMLTable?, at path: String, into config: inout Config) -> [String: Action] {
+    var bindings: [String: Action] = [:]
+    for (button, value) in table ?? TOMLTable() {
+        guard cidsByName[button] != nil else {
+            config.problems.append("\(path): unknown button \"\(button)\" "
+                                   + "(known: \(cidsByName.keys.sorted().joined(separator: ", ")))")
+            continue
+        }
+        guard let binding = value.table else {
+            config.problems.append("\(path).\(button): expected a table like { key = \"x\", mods = [\"cmd\"] }")
+            continue
+        }
+        if let action = parseAction(binding, at: "\(path).\(button)", problems: &config.problems) {
+            bindings[button] = action
+        }
+    }
+    return bindings
+}
+
+private func parseAction(_ binding: TOMLTable, at path: String, problems: inout [String]) -> Action? {
+    var flags: CGEventFlags = []
+    for modifier in binding["mods"]?.array?.compactMap({ $0.string }) ?? [] {
+        guard let flag = modifierFlags[modifier.lowercased()] else {
+            problems.append("\(path): unknown modifier \"\(modifier)\"")
+            return nil
+        }
+        flags.insert(flag)
+    }
+
+    if let key = binding["key"]?.string {
+        if let code = namedKeys[key.lowercased()] { return .key(code, flags) }
+        guard let stroke = keyCodesByCharacter[key] else {
+            problems.append("\(path): no key \"\(key)\" on the current keyboard layout")
+            return nil
+        }
+        return .key(stroke.code, flags.union(stroke.flags))
+    }
+    if let name = binding["button"]?.string {
+        guard let button = mouseButtons[name.lowercased()] else {
+            problems.append("\(path): unknown button \"\(name)\" (left, right, middle)")
+            return nil
+        }
+        return .button(button, flags)
+    }
+    if let command = binding["run"]?.string {
+        return .run(command)
+    }
+    problems.append("\(path): needs one of key = …, button = …, run = …")
+    return nil
+}

@@ -78,26 +78,26 @@ One Swift binary (`whisker`), built with SwiftPM. Components:
   without restart. The future GUI is only an editor for this file.
 - **LaunchAgent** — starts `whisker run` at login.
 
-### Config sketch
+### Config
+
+See `whisker.example.toml`. Button names are the ones `whisker probe`
+prints (`back`, `forward`, `middle`, `gesture`), so there is one vocabulary
+across the tool. An alias is bound to a device by name substring:
 
 ```toml
-[defaults.mx2s]
-smartshift = 12          # ratchet threshold; "off" = freewheel
-
-[defaults.g305]
-dpi = 1600
+[mouse.mx2s]
+match = "MX Master 2S"
 
 [app."com.autodesk.fusion360".mx2s]
-thumb-back = { button = "middle", mods = ["shift"] }  # orbit
-thumb-forward = { button = "middle" }                  # pan
-
-[app."com.mitchellh.ghostty".mx2s]
-thumb-back = { key = "[", mods = ["cmd", "shift"] }
-thumb-forward = { key = "]", mods = ["cmd", "shift"] }
-
-[app."com.autodesk.fusion360".g305]
-dpi = 800
+back = { button = "middle", mods = ["shift"] }  # orbit
+forward = { button = "middle" }                 # pan
 ```
+
+Device state (`dpi`, `smartshift`) joins the same sections in phase 3.
+
+`key = "["` resolves against the *current* keyboard layout, including the
+modifier a layout needs to produce the character — on German, "[" is
+option-5, and the option comes along automatically.
 
 ## Permissions (TCC)
 
@@ -158,17 +158,19 @@ nothing broken.
    `whisker probe --divert-test` additionally diverts one allowlisted
    button per mouse, prints the notifications, and restores. **Done.**
 2. **Divert + dispatch (MX2S)** — 0x1b04 divert, HID++ notification stream,
-   app watcher, TOML config, synthetic event posting with drag retyping.
-   Per-app remapping works end to end on the MX2S with **no event tap** —
-   the probe moved this ahead of the tap because it needs no identity
-   mechanism and no Input Monitoring.
+   TOML config, synthetic event posting. Per-app remapping with **no event
+   tap**: the probe moved this ahead of the tap because it needs no
+   identity mechanism and no Input Monitoring. **Done**, except drag
+   retyping, which cannot be done without a tap and moves to phase 4.
+   The frontmost app is read at button-down (`NSWorkspace`), which is both
+   the latch rule and the reason no watcher is needed yet.
 3. **Device state** — DPI and SmartShift commands; per-app application via
    the watcher; write queue (flush only while no button is held);
    reconnect re-apply. G305 DPI likely needs 0x8100 host mode first.
 4. **Tap + G305** — CGEventTap for buttons that cannot be diverted, plus
    whichever attribution mechanism wins (receiver-scoped IOHIDManager, or
-   0x8110 button spy). Everything that needs Accessibility / Input
-   Monitoring lives here, so phases 2-3 stay grant-free.
+   0x8110 button spy), plus drag retyping (`mouseMoved` -> `otherMouseDragged`
+   while a synthetic button is held), which only a tap can do.
 5. **Hardening** — LaunchAgent, backoff restart, probe assertions as a
    `just check`, README recovery notes, signing recipe.
 

@@ -23,17 +23,37 @@ need both. Whisker replaces the subset that matters:
 
 ## Status
 
-Phase 1: `whisker probe` reports what your hardware supports.
+Per-app button remapping works on mice that support HID++ button diversion
+(0x1b04) — the MX Master 2S does. The G305 does not implement 0x1b04 at all,
+so its buttons need an event tap, which is not built yet.
 
 ```sh
-just check          # build + selftest
-just probe          # read-only: devices, feature tables, buttons, onboard mode
+just check                 # build + selftest
+just probe                 # read-only: devices, features, buttons, DPI, onboard mode
 just probe --divert-test   # volatile: divert one button per mouse, then restore
+just run                   # the daemon
 ```
 
-Both mice must be awake — a sleeping mouse answers "unreachable", so click a
-button first. If `--divert-test` is killed before it restores, power the mouse
-off and on; divert is volatile device state and a power cycle clears it.
+Copy [whisker.example.toml](whisker.example.toml) to
+`~/.config/whisker/whisker.toml` and edit it; `whisker run` picks up changes
+within a few seconds, no restart. Bind a button in one app and it keeps its
+ordinary behavior everywhere else.
+
+```toml
+[mouse.mx2s]
+match = "MX Master 2S"          # substring of the name `whisker probe` prints
+
+[app."com.apple.Safari".mx2s]
+back = { key = "[", mods = ["cmd"] }
+```
+
+Posting synthetic keys and clicks needs an Accessibility grant for whatever
+runs whisker; it says so on start if the grant is missing. Reading and writing
+the mouse itself needs no permission at all.
+
+A mouse must be awake — a sleeping one answers "unreachable", so click a button
+first. If whisker is SIGKILLed, diverted buttons stay dead until the mouse is
+powered off and on; every other exit path restores them.
 
 See
 [docs/plans/2026-08-14-whisker-design.md](docs/plans/2026-08-14-whisker-design.md)
