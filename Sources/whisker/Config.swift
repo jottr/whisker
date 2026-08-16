@@ -128,24 +128,38 @@ let cidsByName: [String: UInt16] = Dictionary(uniqueKeysWithValues: controlNames
 
 // MARK: - config
 
+/// What one section says about one mouse: its buttons and its device state.
+struct Profile {
+    var bindings: [String: Action] = [:]
+    var state = DeviceState()
+}
+
 struct Config {
     /// alias -> substring matched against the device's HID++ name.
     var mice: [String: String] = [:]
-    /// alias -> button -> action.
-    var defaults: [String: [String: Action]] = [:]
-    /// bundle id -> alias -> button -> action.
-    var apps: [String: [String: [String: Action]]] = [:]
+    /// alias -> profile.
+    var defaults: [String: Profile] = [:]
+    /// bundle id -> alias -> profile.
+    var apps: [String: [String: Profile]] = [:]
     var problems: [String] = []
 
     func action(bundleID: String?, alias: String, button: String) -> Action? {
-        if let bundleID, let action = apps[bundleID]?[alias]?[button] { return action }
-        return defaults[alias]?[button]
+        if let bundleID, let action = apps[bundleID]?[alias]?.bindings[button] { return action }
+        return defaults[alias]?.bindings[button]
+    }
+
+    /// App state over defaults, per field — an app that only sets `dpi` keeps
+    /// the default `smartshift`.
+    func state(bundleID: String?, alias: String) -> DeviceState {
+        let base = defaults[alias]?.state ?? DeviceState()
+        guard let bundleID, let app = apps[bundleID]?[alias]?.state else { return base }
+        return app.over(base)
     }
 
     /// Every button named anywhere for this mouse — exactly what to divert.
     func buttons(alias: String) -> Set<String> {
-        var names = Set(defaults[alias]?.keys ?? [:].keys)
-        for (_, aliases) in apps { names.formUnion(aliases[alias]?.keys ?? [:].keys) }
+        var names = Set(defaults[alias]?.bindings.keys ?? [:].keys)
+        for (_, aliases) in apps { names.formUnion(aliases[alias]?.bindings.keys ?? [:].keys) }
         return names
     }
 }
@@ -176,35 +190,54 @@ func parseConfig(_ text: String) throws -> Config {
     }
 
     for (alias, value) in root["defaults"]?.table ?? TOMLTable() {
-        config.defaults[alias] = parseBindings(value.table, at: "defaults.\(alias)", into: &config)
+        config.defaults[alias] = parseProfile(value.table, at: "defaults.\(alias)", into: &config)
     }
     for (bundleID, value) in root["app"]?.table ?? TOMLTable() {
-        var aliases: [String: [String: Action]] = [:]
-        for (alias, bindings) in value.table ?? TOMLTable() {
-            aliases[alias] = parseBindings(bindings.table, at: "app.\"\(bundleID)\".\(alias)", into: &config)
+        var aliases: [String: Profile] = [:]
+        for (alias, profile) in value.table ?? TOMLTable() {
+            aliases[alias] = parseProfile(profile.table, at: "app.\"\(bundleID)\".\(alias)", into: &config)
         }
         config.apps[bundleID] = aliases
     }
     return config
 }
 
-private func parseBindings(_ table: TOMLTable?, at path: String, into config: inout Config) -> [String: Action] {
-    var bindings: [String: Action] = [:]
-    for (button, value) in table ?? TOMLTable() {
-        guard cidsByName[button] != nil else {
-            config.problems.append("\(path): unknown button \"\(button)\" "
-                                   + "(known: \(cidsByName.keys.sorted().joined(separator: ", ")))")
-            continue
-        }
-        guard let binding = value.table else {
-            config.problems.append("\(path).\(button): expected a table like { key = \"x\", mods = [\"cmd\"] }")
-            continue
-        }
-        if let action = parseAction(binding, at: "\(path).\(button)", problems: &config.problems) {
-            bindings[button] = action
+private func parseProfile(_ table: TOMLTable?, at path: String, into config: inout Config) -> Profile {
+    var profile = Profile()
+    for (key, value) in table ?? TOMLTable() {
+        switch key {
+        case "dpi":
+            guard let dpi = value.int, (100...32000).contains(dpi) else {
+                config.problems.append("\(path).dpi: expected a number of dots per inch")
+                continue
+            }
+            profile.state.dpi = UInt16(dpi)
+        case "smartshift":
+            // "off" is the wheel spinning freely; a number is the ratchet
+            // threshold, i.e. how hard you have to flick to disengage it.
+            if let word = value.string, ["off", "freewheel", "free"].contains(word.lowercased()) {
+                profile.state.smartshift = .freewheel
+            } else if let threshold = value.int, (1...255).contains(threshold) {
+                profile.state.smartshift = .ratchet(UInt8(threshold))
+            } else {
+                config.problems.append("\(path).smartshift: expected \"off\" or a threshold of 1-255")
+            }
+        default:
+            guard cidsByName[key] != nil else {
+                config.problems.append("\(path): unknown button \"\(key)\" "
+                                       + "(known: \(cidsByName.keys.sorted().joined(separator: ", ")))")
+                continue
+            }
+            guard let binding = value.table else {
+                config.problems.append("\(path).\(key): expected a table like { key = \"x\", mods = [\"cmd\"] }")
+                continue
+            }
+            if let action = parseAction(binding, at: "\(path).\(key)", problems: &config.problems) {
+                profile.bindings[key] = action
+            }
         }
     }
-    return bindings
+    return profile
 }
 
 private func parseAction(_ binding: TOMLTable, at path: String, problems: inout [String]) -> Action? {

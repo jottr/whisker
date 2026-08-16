@@ -6,14 +6,27 @@
 [mouse.mx2s]
 match = "MX Master 2S"
 
+[mouse.g305]
+match = "G305"
+
 # Applies wherever an app section below does not override it. A button named
 # anywhere in this file gets diverted; in apps with no binding it falls back to
 # the ordinary button it would have been.
+#
+# smartshift: "off" frees the wheel to spin, a number is the ratchet threshold
+# (how hard you have to flick to break out of the clicks). dpi is dots per inch.
+# Anything left unset keeps whatever the mouse had when whisker started, and
+# that is also what it gets back on exit.
 [defaults.mx2s]
+smartshift = 16
 gesture = { run = "open -a 'Mission Control'" }
+
+[defaults.g305]
+dpi = 1600
 
 # Bundle identifiers: osascript -e 'id of app "Safari"'
 [app."com.apple.Safari".mx2s]
+smartshift = "off"  # long pages want a free wheel
 back = { key = "[", mods = ["cmd"] }
 forward = { key = "]", mods = ["cmd"] }
 
@@ -25,5 +38,9 @@ forward = { key = "]", mods = ["cmd", "shift"] }
 # divertable). Actions: key = "…", button = "left|right|middle", run = "…",
 # each with optional mods = ["cmd", "shift", "alt", "ctrl", "fn"].
 [app."com.autodesk.fusion360".mx2s]
+smartshift = 8                                  # firm ratchet for stepping through history
 back = { button = "middle", mods = ["shift"] }  # orbit
 forward = { button = "middle" }                 # pan
+
+[app."com.autodesk.fusion360".g305]
+dpi = 800

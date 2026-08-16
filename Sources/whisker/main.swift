@@ -386,6 +386,31 @@ func selftest() {
           config.action(bundleID: nil, alias: "mx2s", button: "forward") == nil
     else { fatalError("action resolution") }
 
+    let stateful = try! parseConfig("""
+    [mouse.mx2s]
+    match = "MX Master 2S"
+
+    [defaults.mx2s]
+    dpi = 1000
+    smartshift = 16
+
+    [app."com.apple.Safari".mx2s]
+    smartshift = "off"
+    """)
+    precondition(stateful.problems.isEmpty, "state keys are not button names")
+    precondition(stateful.state(bundleID: nil, alias: "mx2s") == DeviceState(dpi: 1000, smartshift: .ratchet(16)),
+                 "defaults")
+    // An app that sets only smartshift keeps the default dpi.
+    precondition(stateful.state(bundleID: "com.apple.Safari", alias: "mx2s")
+                 == DeviceState(dpi: 1000, smartshift: .freewheel), "app layers per field")
+    // And an unset field falls through to what the mouse had at startup.
+    precondition(DeviceState(dpi: nil, smartshift: .freewheel).over(DeviceState(dpi: 800, smartshift: .ratchet(9)))
+                 == DeviceState(dpi: 800, smartshift: .freewheel), "baseline floor")
+
+    // The flash-writing functions of 0x8100 must never be reachable.
+    precondition(writeAllowlist[0x8100] == [1], "onboard profiles: only setOnboardMode")
+    precondition(writeAllowlist[0x00d0] == nil, "DFU is not writable")
+
     print("selftest ok")
 }
 

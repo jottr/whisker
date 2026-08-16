@@ -164,17 +164,12 @@ nothing broken.
    retyping, which cannot be done without a tap and moves to phase 4.
    The frontmost app is read at button-down (`NSWorkspace`), which is both
    the latch rule and the reason no watcher is needed yet.
-3. **Device state** — DPI and SmartShift commands; per-app application via
-   the watcher; write queue (flush only while no button is held);
-   reconnect re-apply. G305 DPI likely needs 0x8100 host mode first.
-
-   SmartShift is a **toggle**, not only a threshold: the MX2S wheel must be
-   switchable between ratchet and freewheel per app, which is 0x2110
-   setRatchetControlMode (function 1) with mode 1 = freewheel, 2 = ratchet.
-   Config: `smartshift = "off"` for freewheel, `smartshift = <n>` for
-   ratchet with threshold n (the probe reads mode 2, threshold 16 today).
-   Whatever the mode was at startup is what exit restores, alongside
-   divert.
+3. **Device state** — DPI and SmartShift per app, applied when the
+   frontmost app changes, deferred while a diverted button is held, and
+   restored on exit. `smartshift = "off"` is freewheel, `smartshift = <n>`
+   is ratchet at threshold n (0x2110 setRatchetControlMode, mode 1 / 2).
+   Writes are confined to a **(feature, function) allowlist** enforced at a
+   single choke point; a call for anything else traps. **Done.**
 4. **Tap + G305** — CGEventTap for buttons that cannot be diverted, plus
    whichever attribution mechanism wins (receiver-scoped IOHIDManager, or
    0x8110 button spy), plus drag retyping (`mouseMoved` -> `otherMouseDragged`
@@ -201,9 +196,13 @@ Hardware, both mice awake:
   are not divertable, as expected.
 - `--divert-test` on cid 0x53: set, read back set, 24 press/release
   notifications, restored. Divert is real and reversible.
-- The G305's DPI default (800) differs from its current value (1600), i.e.
-  the onboard profile is driving it — expect to set 0x8100 host mode before
-  0x2201 writes stick.
+- The G305 ignores 0x2201 writes in onboard mode, as expected: setting
+  0x8100 host mode first makes them stick (verified 1600 -> 800 -> restored
+  to onboard/1600). whisker only switches modes when it actually has a DPI
+  to write.
+- SmartShift's threshold survives a mode change, so restoring the mode
+  alone is not a restore: whisker captures both bytes at attach and writes
+  both back (verified freewheel/12 -> ratchet/20 -> freewheel/12).
 - Opening the 0xff00 interface and doing SetReport / input reports raises no
   permission prompt. TCC question closed.
 - macOS delivers input reports with the report ID as byte 0. The insert-if-

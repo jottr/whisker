@@ -1,28 +1,48 @@
 import AppKit
 import Foundation
 
+/// Features whisker knows how to use. Everything else on the device is
+/// ignored, including everything that can write flash.
+let usedFeatures: [UInt16] = [0x1b04, 0x2201, 0x2110, 0x8100]
+
 final class Mouse {
     let iface: HIDPPInterface
     let index: UInt8
     let alias: String
     let name: String
-    /// 0x1b04 feature index — also how notifications from this mouse are recognised.
-    let feature: UInt8
+    let slot: String
+    /// feature id -> feature index.
+    let features: [UInt16: UInt8]
+
     var pressed: Set<UInt16> = []
     var latched: [UInt16: () -> Void] = [:]
+    /// What the mouse had when whisker attached: the floor every profile
+    /// layers over, and what exit puts back.
+    var baseline = DeviceState()
+    var applied = DeviceState()
+    /// A profile that arrived while a button was held, applied on release.
+    var pending: DeviceState?
+    /// Raw SmartShift bytes at attach: the mode alone is not enough to put
+    /// back, since the threshold survives a mode change.
+    var baselineSmartShift: (mode: UInt8, threshold: UInt8)?
+    /// Onboard mode before whisker forced host mode, if it did.
+    var onboardRestore: UInt8?
 
-    init(iface: HIDPPInterface, index: UInt8, alias: String, name: String, feature: UInt8) {
+    init(iface: HIDPPInterface, index: UInt8, alias: String, name: String,
+         slot: String, features: [UInt16: UInt8]) {
         self.iface = iface
         self.index = index
         self.alias = alias
         self.name = name
-        self.feature = feature
+        self.slot = slot
+        self.features = features
     }
 }
 
-/// Diverted buttons in, synthetic events out. No event tap: a diverted button
-/// never becomes a CGEvent in the first place, and the notification carries the
-/// device index, so per-mouse identity is free.
+/// Diverted buttons in, synthetic events out, device state following the
+/// frontmost app. No event tap: a diverted button never becomes a CGEvent in
+/// the first place, and the notification carries the device index, so
+/// per-mouse identity is free.
 final class Runner {
     private let path: String
     private let interfaces: [HIDPPInterface]
@@ -30,6 +50,8 @@ final class Runner {
     private var mice: [Mouse] = []
     private var configStamp: Date?
     private var nextScan = Date.distantPast
+    private var nextAppCheck = Date.distantPast
+    private var frontmost: String?
     /// Devices no alias matches. Without this, every scan re-reads the name of
     /// every mouse whisker does not manage.
     private var ignored: Set<String> = []
@@ -43,10 +65,19 @@ final class Runner {
 
     func loop() -> Never {
         while true {
-            if Date() >= nextScan {
-                nextScan = Date().addingTimeInterval(3)
+            let now = Date()
+            if now >= nextScan {
+                nextScan = now.addingTimeInterval(3)
                 reloadIfChanged()
                 attach()
+            }
+            if now >= nextAppCheck {
+                nextAppCheck = now.addingTimeInterval(0.25)
+                let current = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+                if current != frontmost {
+                    frontmost = current
+                    for mouse in mice { applyState(mouse) }
+                }
             }
             for iface in interfaces {
                 iface.drain { handle($0, from: iface) }
@@ -62,27 +93,69 @@ final class Runner {
             for index in UInt8(1)...6 {
                 let slot = "\(ObjectIdentifier(iface))-\(index)"
                 if ignored.contains(slot) { continue }
-                if mice.contains(where: { $0.iface === iface && $0.index == index }) { continue }
+                if mice.contains(where: { $0.slot == slot }) { continue }
                 guard case .device = ping(iface, index), let name = deviceName(iface, index) else { continue }
                 guard let alias = config.mice.first(where: { name.localizedCaseInsensitiveContains($0.value) })?.key
                 else {
                     ignored.insert(slot)
                     continue
                 }
-                guard let feature = try? iface.featureIndex(0x1b04, index: index) else {
-                    print("\(name): no 0x1b04, cannot divert — it needs the event tap (phase 4)")
+                var features: [UInt16: UInt8] = [:]
+                for id in usedFeatures {
+                    if let feature = try? iface.featureIndex(id, index: index) { features[id] = feature }
+                }
+                guard !features.isEmpty else {
+                    print("\(name): none of the features whisker uses; ignoring")
                     ignored.insert(slot)
                     continue
                 }
-                let mouse = Mouse(iface: iface, index: index, alias: alias, name: name, feature: feature)
+                let mouse = Mouse(iface: iface, index: index, alias: alias, name: name,
+                                  slot: slot, features: features)
+                capture(mouse)
                 divertConfigured(mouse)
+                applyState(mouse)
                 mice.append(mouse)
             }
         }
     }
 
+    /// Read what the mouse looks like before whisker touches it, and register
+    /// the restore that puts it back.
+    private func capture(_ mouse: Mouse) {
+        if let feature = mouse.features[0x2201] {
+            mouse.baseline.dpi = readDPI(mouse.iface, index: mouse.index, feature: feature)
+        }
+        if let feature = mouse.features[0x2110],
+           let raw = readSmartShift(mouse.iface, index: mouse.index, feature: feature) {
+            mouse.baselineSmartShift = raw
+            mouse.baseline.smartshift = raw.mode == 1 ? .freewheel : .ratchet(raw.threshold)
+        }
+        mouse.applied = mouse.baseline
+        restorers[mouse.slot] = {
+            if let feature = mouse.features[0x2201], let dpi = mouse.baseline.dpi {
+                try? writeDPI(mouse.iface, index: mouse.index, feature: feature, dpi: dpi)
+            }
+            if let feature = mouse.features[0x2110], let raw = mouse.baselineSmartShift {
+                try? writeSmartShift(mouse.iface, index: mouse.index, feature: feature,
+                                     mode: raw.mode, threshold: raw.threshold)
+            }
+            // Last: leaving onboard mode on changes who owns DPI, so put the
+            // mode back only after the values are back.
+            if let feature = mouse.features[0x8100], let mode = mouse.onboardRestore {
+                try? writeOnboardMode(mouse.iface, index: mouse.index, feature: feature, mode: mode)
+            }
+        }
+    }
+
     private func divertConfigured(_ mouse: Mouse) {
-        let available = controls(mouse.iface, index: mouse.index, feature: mouse.feature)
+        guard let feature = mouse.features[0x1b04] else {
+            let buttons = config.buttons(alias: mouse.alias)
+            if !buttons.isEmpty {
+                print("\(mouse.name): no 0x1b04, so its buttons cannot be diverted (phase 4)")
+            }
+            return
+        }
+        let available = controls(mouse.iface, index: mouse.index, feature: feature)
         var done: [String] = []
         for button in config.buttons(alias: mouse.alias).sorted() {
             guard let cid = cidsByName[button] else { continue }
@@ -95,33 +168,91 @@ final class Runner {
                 continue
             }
             do {
-                try divert(DivertTarget(iface: mouse.iface, index: mouse.index,
-                                        feature: mouse.feature, cid: cid))
+                try divert(DivertTarget(iface: mouse.iface, index: mouse.index, feature: feature, cid: cid))
                 done.append(button)
             } catch {
                 print("\(mouse.name): diverting \(button) failed: \(error)")
             }
         }
         print("\(mouse.name) → \(mouse.alias) (device \(mouse.index)): "
-              + (done.isEmpty ? "nothing diverted" : done.joined(separator: ", ")))
+              + (done.isEmpty ? "no buttons diverted" : done.joined(separator: ", ")))
     }
 
     private func detach(iface: HIDPPInterface, index: UInt8) {
         for mouse in mice where mouse.iface === iface && mouse.index == index {
             for release in mouse.latched.values { release() }
+            // The device is gone and took its volatile state with it, so drop
+            // the restore rather than writing to something unreachable.
+            restorers.removeValue(forKey: mouse.slot)
         }
-        // The device is gone, so its divert state went with it; drop the
-        // bookkeeping rather than trying to restore what cannot be reached.
         diverted.removeAll { $0.iface === iface && $0.index == index }
         mice.removeAll { $0.iface === iface && $0.index == index }
+    }
+
+    // MARK: device state
+
+    private func applyState(_ mouse: Mouse) {
+        let profile = config.state(bundleID: frontmost, alias: mouse.alias)
+        let wanted = profile.over(mouse.baseline)
+        guard wanted != mouse.applied else { return }
+        // Never write mid-drag: a DPI change under a held button makes the
+        // drag jump. The profile waits for the release.
+        guard mouse.pressed.isEmpty else {
+            mouse.pending = profile
+            return
+        }
+
+        if wanted.dpi != mouse.applied.dpi, let dpi = wanted.dpi, let feature = mouse.features[0x2201] {
+            hostMode(mouse)
+            do {
+                try writeDPI(mouse.iface, index: mouse.index, feature: feature, dpi: dpi)
+            } catch {
+                print("\(mouse.name): dpi \(dpi): \(error)")
+                return
+            }
+        }
+        if wanted.smartshift != mouse.applied.smartshift, let smartshift = wanted.smartshift,
+           let feature = mouse.features[0x2110] {
+            do {
+                try writeSmartShift(mouse.iface, index: mouse.index, feature: feature, smartshift)
+            } catch {
+                print("\(mouse.name): smartshift: \(error)")
+                return
+            }
+        }
+        mouse.applied = wanted
+        mouse.pending = nil
+        if debugReports {
+            let dpi = mouse.features[0x2201].flatMap { readDPI(mouse.iface, index: mouse.index, feature: $0) }
+            let smartshift = mouse.features[0x2110].flatMap {
+                readSmartShift(mouse.iface, index: mouse.index, feature: $0)
+            }
+            print("\(mouse.name): applied \(wanted) — device now dpi \(dpi.map(String.init) ?? "?"), "
+                  + "smartshift \(smartshift.map(String.init(describing:)) ?? "?")")
+        }
+    }
+
+    /// A mouse running onboard profiles (the G305 does) overrides DPI written
+    /// over HID++; host mode is what makes the write stick. Volatile, and the
+    /// old mode is restored on exit.
+    private func hostMode(_ mouse: Mouse) {
+        guard mouse.onboardRestore == nil, let feature = mouse.features[0x8100] else { return }
+        guard let mode = readOnboardMode(mouse.iface, index: mouse.index, feature: feature), mode != 2 else { return }
+        do {
+            try writeOnboardMode(mouse.iface, index: mouse.index, feature: feature, mode: 2)
+            mouse.onboardRestore = mode
+            print("\(mouse.name): switched to host mode so DPI writes apply")
+        } catch {
+            print("\(mouse.name): host mode: \(error)")
+        }
     }
 
     // MARK: reports
 
     private func handle(_ report: [UInt8], from iface: HIDPPInterface) {
         guard report.count >= 7 else { return }
-        // HID++ 1.0 device-connection notification: re-attach and re-divert,
-        // since a mouse that slept or reconnected has lost its divert state.
+        // HID++ 1.0 device-connection notification: re-attach and re-apply,
+        // since a mouse that slept or reconnected has lost everything.
         if report[0] == HIDPP.short, report[2] == 0x41 {
             detach(iface: iface, index: report[1])
             nextScan = .distantPast
@@ -129,7 +260,7 @@ final class Runner {
         }
         guard report[3] == 0x00,
               let mouse = mice.first(where: {
-                  $0.iface === iface && $0.index == report[1] && $0.feature == report[2]
+                  $0.iface === iface && $0.index == report[1] && $0.features[0x1b04] == report[2]
               })
         else { return }
 
@@ -139,6 +270,7 @@ final class Runner {
         for cid in now.subtracting(mouse.pressed) { press(mouse, cid) }
         for cid in mouse.pressed.subtracting(now) { release(mouse, cid) }
         mouse.pressed = now
+        if mouse.pressed.isEmpty, mouse.pending != nil { applyState(mouse) }
     }
 
     private func press(_ mouse: Mouse, _ cid: UInt16) {
@@ -164,8 +296,9 @@ final class Runner {
         do {
             config = try loadConfig(path)
             report(config.problems)
-            // Re-divert from scratch: the set of configured buttons may have changed.
-            restoreDiverts()
+            // Start over: the set of configured buttons and the state a
+            // profile asks for may both have changed.
+            restoreAll()
             mice.removeAll()
             ignored.removeAll()
             print("config reloaded")

@@ -23,9 +23,10 @@ need both. Whisker replaces the subset that matters:
 
 ## Status
 
-Per-app button remapping works on mice that support HID++ button diversion
-(0x1b04) — the MX Master 2S does. The G305 does not implement 0x1b04 at all,
-so its buttons need an event tap, which is not built yet.
+Per-app DPI and scroll-wheel mode work on any HID++ 2.0 mouse that exposes
+them. Per-app button remapping works on mice that support HID++ button
+diversion (0x1b04) — the MX Master 2S does. The G305 does not implement 0x1b04
+at all, so its buttons need an event tap, which is not built yet.
 
 ```sh
 just check                 # build + selftest
@@ -43,9 +44,17 @@ ordinary behavior everywhere else.
 [mouse.mx2s]
 match = "MX Master 2S"          # substring of the name `whisker probe` prints
 
+[defaults.mx2s]
+smartshift = 16                 # ratchet threshold; "off" frees the wheel
+
 [app."com.apple.Safari".mx2s]
+smartshift = "off"
 back = { key = "[", mods = ["cmd"] }
 ```
+
+Anything you don't set keeps whatever the mouse had when whisker started, and
+that is what it gets back when whisker exits. Device writes wait until no
+diverted button is held, so a setting never changes under a drag.
 
 Posting synthetic keys and clicks needs an Accessibility grant for whatever
 runs whisker; it says so on start if the grant is missing. Reading and writing
