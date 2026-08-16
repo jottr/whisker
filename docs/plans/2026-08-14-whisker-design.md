@@ -236,4 +236,10 @@ Hardware, both mice awake:
    without 0x1b04 sharing a receiver, which is not the current hardware.
 2. Bluetooth path for the MX2S (0xff43) — support later, or require a
    Unifying receiver permanently?
-3. Config GUI — deferred; the TOML file is the interface for now.
+3. Config GUI — answered, and the answer is no: see
+   `docs/plans/2026-08-17-whisker-config-ui.md`. A GUI that saves the
+   file destroys the comments that document it (TOMLKit round trips
+   through toml++, which does not retain them), and the pains a GUI
+   would solve — bundle IDs, validation errors, which buttons exist —
+   are subcommands and two signals instead. The TOML file stays the
+   interface, and nothing but the user's editor writes it.
