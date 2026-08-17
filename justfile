@@ -6,6 +6,7 @@ config := env_var_or_default("XDG_CONFIG_HOME", env_var("HOME") / ".config") / "
 # A stable signing identity keeps the Accessibility grant across rebuilds;
 # ad-hoc (the default) means granting it again after every install. See README.
 identity := env_var_or_default("WHISKER_SIGN_IDENTITY", "-")
+level := env_var_or_default("WHISKER_LOG", "info")
 
 default:
     @just --list
@@ -31,6 +32,10 @@ adopt *ARGS:
 run *ARGS:
     swift run whisker run {{ARGS}}
 
+# Run in the foreground and watch everything it does.
+watch *ARGS:
+    swift run whisker run -v {{ARGS}}
+
 # Build, sign, and start whisker at login.
 install:
     #!/usr/bin/env bash
@@ -43,7 +48,7 @@ install:
     # the real ones; whisker.example.toml stays the syntax reference.
     [ -f "{{config}}" ] || "{{prefix}}/bin/whisker" init --config "{{config}}"
     sed -e 's|@LABEL@|{{label}}|' -e 's|@BIN@|{{prefix}}/bin/whisker|' -e 's|@LOG@|{{log}}|' \
-        launchagent.plist.in > "{{agent}}"
+        -e 's|@LOG_LEVEL@|{{level}}|' launchagent.plist.in > "{{agent}}"
     launchctl bootout "gui/$(id -u)/{{label}}" 2>/dev/null || true
     launchctl bootstrap "gui/$(id -u)" "{{agent}}"
     echo "installed {{prefix}}/bin/whisker; config {{config}}"

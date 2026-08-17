@@ -78,7 +78,7 @@ final class Runner {
         attach()
         watcher = ConfigWatcher(path: path) { [weak self] in self?.reload() }
         hangup = signalSource(SIGHUP) { [weak self] in
-            print("reload requested")
+            Log.info("reload requested")
             self?.reload(force: true)
         }
         // The tap covers buttons no mouse can divert, and retypes movement
@@ -91,19 +91,17 @@ final class Runner {
                 let action = alias.flatMap { alias in
                     name.flatMap { self.config.action(bundleID: self.frontmost, alias: alias, button: $0) }
                 }
-                if debugReports {
-                    print("tap: sender \(sender) → \(alias ?? "unknown") button \(name ?? "\(button)")"
-                          + " → \(action == nil ? "passed through" : "bound")")
-                }
+                Log.debug("tap: sender \(sender) → \(alias ?? "unknown") button "
+                          + "\(name ?? "\(button)") → \(action == nil ? "passed through" : "bound")")
                 return action
             }
-            if tap == nil { print("event tap could not be created") }
+            if tap == nil { Log.error("event tap could not be created") }
         }
         observeFrontmostApp()
         // It is a daemon: it holds the diverted buttons and the device state
         // for as long as it runs, and puts them back when it stops. Saying so
         // is the difference between "running" and "hung".
-        print("running — reloads when you save the config, ctrl-c to stop")
+        Log.info("running — reloads when you save the config, ctrl-c to stop")
 
         while true {
             if Date() >= nextScan {
@@ -148,7 +146,7 @@ final class Runner {
     private func updateFrontmost(_ bundleID: String?, source: String = "poll") {
         guard bundleID != frontmost else { return }
         frontmost = bundleID
-        if debugReports { print("frontmost (\(source)): \(bundleID ?? "?")") }
+        Log.debug("frontmost (\(source)): \(bundleID ?? "?")")
         for mouse in mice { applyState(mouse) }
     }
 
@@ -196,7 +194,7 @@ final class Runner {
                     if let feature = try? iface.featureIndex(id, index: index) { features[id] = feature }
                 }
                 guard !features.isEmpty else {
-                    print("\(name): none of the features whisker uses; ignoring")
+                    Log.warn("\(name): none of the features whisker uses; ignoring")
                     ignored.insert(slot)
                     continue
                 }
@@ -211,7 +209,7 @@ final class Runner {
                 let coverage = diverted.isEmpty
                     ? (mouse.features[0x1b04] == nil ? "buttons via the event tap" : "no buttons diverted")
                     : "diverted \(diverted.joined(separator: ", "))"
-                print("\(mouse.name) → \(mouse.alias) (device \(index)): \(coverage)")
+                Log.info("\(mouse.name) → \(mouse.alias) (device \(index)): \(coverage)")
             }
         }
     }
@@ -252,18 +250,18 @@ final class Runner {
         for button in config.buttons(alias: mouse.alias).sorted() {
             guard let cid = cidsByName[button] else { continue }
             guard let control = available.first(where: { $0.cid == cid }), control.divertable else {
-                print("\(mouse.name): \(button) cannot be diverted on this mouse")
+                Log.warn("\(mouse.name): \(button) cannot be diverted on this mouse")
                 continue
             }
             guard divertAllowlist.contains(cid) else {
-                print("\(mouse.name): \(button) is not on the divert allowlist")
+                Log.warn("\(mouse.name): \(button) is not on the divert allowlist")
                 continue
             }
             do {
                 try divert(DivertTarget(iface: mouse.iface, index: mouse.index, feature: feature, cid: cid))
                 done.append(button)
             } catch {
-                print("\(mouse.name): diverting \(button) failed: \(error)")
+                Log.error("\(mouse.name): diverting \(button) failed: \(error)")
             }
         }
         return done
@@ -299,7 +297,7 @@ final class Runner {
             do {
                 try writeDPI(mouse.iface, index: mouse.index, feature: feature, dpi: dpi)
             } catch {
-                print("\(mouse.name): dpi \(dpi): \(error)")
+                Log.error("\(mouse.name): dpi \(dpi): \(error)")
                 return
             }
         }
@@ -308,20 +306,13 @@ final class Runner {
             do {
                 try writeSmartShift(mouse.iface, index: mouse.index, feature: feature, smartshift)
             } catch {
-                print("\(mouse.name): smartshift: \(error)")
+                Log.error("\(mouse.name): smartshift: \(error)")
                 return
             }
         }
         mouse.applied = wanted
         mouse.pending = nil
-        if debugReports {
-            let dpi = mouse.features[0x2201].flatMap { readDPI(mouse.iface, index: mouse.index, feature: $0) }
-            let smartshift = mouse.features[0x2110].flatMap {
-                readSmartShift(mouse.iface, index: mouse.index, feature: $0)
-            }
-            print("\(mouse.name): applied \(wanted) — device now dpi \(dpi.map(String.init) ?? "?"), "
-                  + "smartshift \(smartshift.map(String.init(describing:)) ?? "?")")
-        }
+        Log.debug("\(mouse.name): applied \(wanted)")
     }
 
     /// A mouse running onboard profiles (the G305 does) overrides DPI written
@@ -333,9 +324,9 @@ final class Runner {
         do {
             try writeOnboardMode(mouse.iface, index: mouse.index, feature: feature, mode: 2)
             mouse.onboardRestore = mode
-            print("\(mouse.name): switched to host mode so DPI writes apply")
+            Log.info("\(mouse.name): switched to host mode so DPI writes apply")
         } catch {
-            print("\(mouse.name): host mode: \(error)")
+            Log.error("\(mouse.name): host mode: \(error)")
         }
     }
 
@@ -372,9 +363,7 @@ final class Runner {
         let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let bound = config.action(bundleID: bundleID, alias: mouse.alias, button: button)
         let action = bound ?? nativeFallback(cid)
-        if debugReports {
-            print("\(mouse.alias) \(button) → \(bound == nil ? "native" : "bound") in \(bundleID ?? "?")")
-        }
+        Log.debug("\(mouse.alias) \(button) → \(bound == nil ? "native" : "bound") in \(bundleID ?? "?")")
         mouse.latched[cid] = action?.press()
     }
 
@@ -398,11 +387,11 @@ final class Runner {
             restoreAll()
             mice.removeAll()
             ignored.removeAll()
-            print("config reloaded")
+            Log.info("config reloaded")
         } catch {
             // Loud, because the daemon keeps running the previous config and
             // an edit that silently did nothing looks like whisker is broken.
-            print("config NOT reloaded, still using the previous one — \(describe(error))")
+            Log.error("config NOT reloaded, still using the previous one — \(describe(error))")
         }
     }
 }
@@ -426,7 +415,7 @@ func modified(_ path: String) -> Date? {
 }
 
 func report(_ problems: [String]) {
-    for problem in problems { print("config: \(problem)") }
+    for problem in problems { Log.warn("config: \(problem)") }
 }
 
 /// A first run with no config should not be a dead end. At a terminal, offer
@@ -464,19 +453,19 @@ func run(configPath: String) -> Never {
     do {
         config = try loadConfig(configPath)
     } catch {
-        print("config: \(configPath): \(describe(error))")
+        Log.error("config: \(configPath): \(describe(error))")
         exit(1)
     }
     report(config.problems)
 
     let interfaces = vendorInterfaces().compactMap(HIDPPInterface.init)
     guard !interfaces.isEmpty else {
-        print("no Logitech receiver found")
+        Log.error("no Logitech receiver found")
         exit(1)
     }
     if !AXIsProcessTrusted() {
-        print("warning: no Accessibility grant, so synthetic events will be dropped —")
-        print("         add the app running whisker under Privacy & Security > Accessibility")
+        Log.warn("no Accessibility grant, so synthetic events will be dropped — add the app "
+                 + "running whisker under Privacy & Security > Accessibility")
     }
 
     let sources = restoreOnSignal()
@@ -484,6 +473,6 @@ func run(configPath: String) -> Never {
     // So `whisker reload` can find this process, however it was started.
     writePidFile()
     atexit { removePidFile() }
-    print("whisker: \(configPath)")
+    Log.info("config \(configPath)")
     Runner(path: configPath, config: config, interfaces: interfaces).loop()
 }

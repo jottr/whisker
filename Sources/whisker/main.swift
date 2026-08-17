@@ -301,7 +301,7 @@ func divertTestRun(_ devices: [ProbedDevice]) {
     repeat {
         for target in uniqueInterfaces(diverted) {
             target.drain { report in
-                if debugReports { print("    rx \(report.map(hex).joined(separator: " "))") }
+                Log.trace("rx \(report.map(hex).joined(separator: " "))")
                 guard report.count >= 7, let match = diverted.first(where: {
                     $0.index == report[1] && $0.feature == report[2]
                 }) else { return }
@@ -540,8 +540,13 @@ usage: whisker <command> [options]
                    wheel mode. Read-only.
   selftest         check whisker's own wire formats and config parsing.
 
+Run it in the foreground to watch what it does: `whisker run -v` logs every
+button press, profile switch and device write; `-vv` adds raw HID++ reports.
+
 options:
   --config <path>  config file (default \(defaultConfigPath()))
+  --log <level>    error, warn, info (default), debug, trace
+  -v, -vv          shorthand for --log debug and --log trace
   --stdout         init: print the config instead of writing it
   --force          init: replace an existing config
   --yes            adopt every mouse found, without asking
@@ -568,14 +573,16 @@ setvbuf(stdout, nil, _IOLBF, 0)
 
 let args = Array(CommandLine.arguments.dropFirst())
 let options = Options(Array(args.dropFirst()))
+Log.configure(options)
 
 /// Flags each command understands. Anything else is a typo worth stopping for,
 /// rather than silently doing something the user did not ask for.
+let logFlags: Set<String> = ["--log", "-v", "-vv", "--verbose"]
 let knownFlags: [String: Set<String>] = [
-    "run": ["--config"],
+    "run": Set(["--config"]).union(logFlags),
     "init": ["--config", "--stdout", "--force"],
     "adopt": ["--config", "--yes"],
-    "probe": ["--divert-test", "--tap"],
+    "probe": Set(["--divert-test", "--tap"]).union(logFlags),
     "reload": [],
     "selftest": [],
 ]

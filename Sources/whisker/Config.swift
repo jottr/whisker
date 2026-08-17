@@ -180,23 +180,31 @@ struct Config {
     }
 }
 
-/// Command line: `--config <path>`, bare `--flags`, and positional arguments
-/// (mouse model names).
+/// Command line: flags that take a value (`--config <path>`, `--log <level>`),
+/// bare flags, and positional arguments (mouse model names).
 struct Options {
+    static let valueFlags: Set<String> = ["--config", "--log"]
+
     var positional: [String] = []
     var flags: Set<String> = []
-    var config: String?
+    var values: [String: String] = [:]
+
+    var config: String? { values["--config"] }
+
+    func value(_ flag: String) -> String? { values[flag] }
 
     init(_ args: [String]) {
         var index = 0
         while index < args.count {
             let arg = args[index]
-            if arg == "--config", index + 1 < args.count {
-                config = args[index + 1]
+            if Self.valueFlags.contains(arg), index + 1 < args.count {
+                values[arg] = args[index + 1]
                 index += 2
                 continue
             }
-            if arg.hasPrefix("--") { flags.insert(arg) } else { positional.append(arg) }
+            // A mouse model never starts with a dash, so anything that does is
+            // a flag — including the short ones.
+            if arg.hasPrefix("-") { flags.insert(arg) } else { positional.append(arg) }
             index += 1
         }
     }

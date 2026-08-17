@@ -65,9 +65,6 @@ enum HIDPP {
     }
 }
 
-/// WHISKER_DEBUG=1 dumps every report seen while waiting for a reply.
-let debugReports = ProcessInfo.processInfo.environment["WHISKER_DEBUG"] != nil
-
 func hex(_ v: UInt8) -> String { String(format: "%02x", v) }
 func hex(_ v: UInt16) -> String { String(format: "%04x", v) }
 
@@ -128,7 +125,7 @@ final class HIDPPInterface {
         repeat {
             while !inbox.isEmpty {
                 let report = inbox.removeFirst()
-                if debugReports { print("      rx \(report.map(hex).joined(separator: " "))") }
+                Log.trace("rx \(report.map(hex).joined(separator: " "))")
                 if let payload = try HIDPP.match(report, index: index, feature: feature, function: function) {
                     return payload
                 }

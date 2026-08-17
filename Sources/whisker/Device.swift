@@ -157,7 +157,7 @@ func restoreOnSignal() -> [DispatchSourceSignal] {
     [SIGINT, SIGTERM].map { sig in
         signalSource(sig) {
             restoreAll()
-            print("\nrestored")
+            Log.info("restored")
             exit(0)
         }
     }

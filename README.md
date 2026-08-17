@@ -71,6 +71,30 @@ ask (a pipe, a script) it prints the sections instead of editing anything.
 `--yes` adopts without asking; naming a model (`whisker adopt "G502"`) works
 for a mouse that isn't plugged in.
 
+## Watching it work
+
+`whisker run` is a foreground daemon: it holds the buttons and device state
+until you stop it with ctrl-c, and puts everything back when you do.
+
+```sh
+just watch          # foreground, logging every press and profile switch
+just logs           # follow the installed agent's log
+whisker run -vv     # as above, plus raw HID++ reports
+```
+
+Levels are `error`, `warn`, `info` (default), `debug`, `trace`, set with
+`--log <level>`, `-v` (debug), `-vv` (trace), or `WHISKER_LOG` in the
+environment. `WHISKER_LOG=debug just install` bakes the level into the
+LaunchAgent. Logs go to stderr with timestamps; command output — a probe
+report, generated TOML — stays on stdout, so redirecting one never swallows
+the other.
+
+```
+21:39:01.268 info  Wireless Mouse MX Master 2S → mx2s (device 1): diverted back, forward
+21:39:04.912 debug frontmost (event): com.autodesk.fusion360
+21:39:04.913 debug mx2s back → bound in com.autodesk.fusion360
+```
+
 `whisker run` reloads the moment you save — the kernel tells it, through
 kqueue, so there is no polling loop and no restart. Symlinked configs work, so
 keeping `whisker.toml` in a dotfiles repo is fine: the watch follows the link
