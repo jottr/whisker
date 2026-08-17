@@ -64,9 +64,13 @@ final class Runner {
     private var ignored: Set<String> = []
     private var watcher: ConfigWatcher?
     private var hangup: DispatchSourceSignal?
-    /// Set when a tap event arrives from a sender the map does not know: macOS
-    /// can rebuild a mouse's event service — after a sleep, say — and hand out
-    /// new registry IDs without whisker attaching or detaching anything.
+    /// Every Logitech sender, mapped to the receiver it belongs to, so an
+    /// event from a mouse no config section claims can say so instead of
+    /// looking like a mystery.
+    private var senderReceivers: [Int64: UInt16] = [:]
+    /// Senders already reported as unresolvable, so a mouse nobody configured
+    /// costs one registry walk rather than one per click.
+    private var unresolved: Set<Int64> = []
     private var remapSenders = false
 
     init(path: String, config: Config, interfaces: [HIDPPInterface]) {
@@ -103,18 +107,20 @@ final class Runner {
             tap = EventTap { [weak self] sender, button in
                 guard let self else { return nil }
                 let alias = senderAliases[sender]
-                // Unknown sender: rebuild the map on the next turn of the loop
-                // rather than in this callback, which must not block.
-                if alias == nil { remapSenders = true }
                 let name = tapButtonNames[button]
                 let action = alias.flatMap { alias in
                     name.flatMap { self.config.action(bundleID: self.frontmost, alias: alias, button: $0) }
                 }
-                Log.debug("tap: button \(name ?? "#\(button)") from \(alias ?? "an unknown device") "
+                Log.debug("tap: button \(name ?? "#\(button)") from \(deviceLabel(sender)) "
                           + "→ \(action == nil ? "passed through, whisker does not bind it" : "bound")")
+                // Genuinely unknown senders — not one of the receivers we know
+                // about — may mean the map went stale, so rebuild it once.
+                if alias == nil, senderReceivers[sender] == nil, unresolved.insert(sender).inserted {
+                    remapSenders = true
+                }
                 return action
             } describe: { [weak self] sender in
-                self?.senderAliases[sender] ?? "an unknown device"
+                self?.deviceLabel(sender) ?? "an unknown device"
             }
             if tap == nil { Log.error("event tap could not be created") }
         }
@@ -187,8 +193,22 @@ final class Runner {
     /// receiver's service subtree, not the paired device, so this is only
     /// unambiguous while one configured mouse sits on a receiver — true for a
     /// Lightspeed dongle, and for a Unifying receiver with one configured mouse.
+    /// What to call the mouse an event came from: its alias if the config
+    /// claims it, otherwise the receiver, so "not configured" is legible.
+    private func deviceLabel(_ sender: Int64) -> String {
+        if let alias = senderAliases[sender] { return alias }
+        if let product = senderReceivers[sender] {
+            return "046d:\(hex(product)), which no [mouse.*] section matches"
+        }
+        return "an unknown device"
+    }
+
     private func mapSenders() {
         let senders = senderIDs()
+        senderReceivers = senders.reduce(into: [:]) { map, entry in
+            for id in entry.value { map[id] = entry.key }
+        }
+        unresolved.removeAll()
         var aliasesByReceiver: [UInt16: Set<String>] = [:]
         for mouse in mice { aliasesByReceiver[mouse.iface.productID, default: []].insert(mouse.alias) }
         senderAliases = [:]
