@@ -354,7 +354,9 @@ final class Runner {
             ignored.removeAll()
             print("config reloaded")
         } catch {
-            print("config unchanged — reload failed: \(error.localizedDescription)")
+            // Loud, because the daemon keeps running the previous config and
+            // an edit that silently did nothing looks like whisker is broken.
+            print("config NOT reloaded, still using the previous one — \(describe(error))")
         }
     }
 }
@@ -378,12 +380,42 @@ func report(_ problems: [String]) {
     for problem in problems { print("config: \(problem)") }
 }
 
+/// A first run with no config should not be a dead end. At a terminal, offer
+/// to write one from the mice that are attached; under launchd, say what to
+/// run and get out of the way.
+func offerConfig(at path: String) {
+    print("no config at \(path)")
+    guard isatty(FileHandle.standardInput.fileDescriptor) == 1 else {
+        print("create one with: whisker init > \(path)")
+        exit(1)
+    }
+    let mice = detectMice()
+    print(mice.isEmpty
+        ? "no mouse answered either — wake one and it will be included"
+        : "attached: \(mice.map(\.name).joined(separator: ", "))")
+    guard ask("write a starting config there?") else {
+        print("create one with: whisker init > \(path)")
+        exit(1)
+    }
+    do {
+        try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
+                                                withIntermediateDirectories: true)
+        try renderConfig(mice).write(toFile: path, atomically: true, encoding: .utf8)
+    } catch {
+        print("could not write it: \(describe(error))")
+        exit(1)
+    }
+    // Everything in it is commented out, so this changes nothing until edited.
+    print("wrote \(path) — bindings are commented out, so edit it and whisker will pick it up")
+}
+
 func run(configPath: String) -> Never {
+    if !FileManager.default.fileExists(atPath: configPath) { offerConfig(at: configPath) }
     let config: Config
     do {
         config = try loadConfig(configPath)
     } catch {
-        print("config: \(configPath): \(error.localizedDescription)")
+        print("config: \(configPath): \(describe(error))")
         exit(1)
     }
     report(config.problems)

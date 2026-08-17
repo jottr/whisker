@@ -208,6 +208,18 @@ func defaultConfigPath() -> String {
     return base + "/whisker/whisker.toml"
 }
 
+/// Foundation and TOMLKit both hide what is actually wrong: a missing file
+/// becomes a sentence about opening it, and a syntax error becomes "The
+/// operation couldn't be completed. (TOMLKit.TOMLParseError error 1.)".
+func describe(_ error: Error) -> String {
+    if let error = error as? TOMLParseError {
+        return "\(error.description) at line \(error.source.begin.line), "
+            + "column \(error.source.begin.column)"
+    }
+    if let error = error as? CocoaError, error.code == .fileReadNoSuchFile { return "no such file" }
+    return error.localizedDescription
+}
+
 func loadConfig(_ path: String) throws -> Config {
     try parseConfig(String(contentsOfFile: path, encoding: .utf8))
 }
