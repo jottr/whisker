@@ -50,7 +50,10 @@ final class Runner {
     private var mice: [Mouse] = []
     private var configStamp: Date?
     private var nextScan = Date.distantPast
-    private var nextAppCheck = Date.distantPast
+    /// How long to wait before looking for mice again. Backs off while nothing
+    /// changes, so an idle whisker is genuinely idle; a device announcing
+    /// itself (0x41) resets it.
+    private var scanInterval: TimeInterval = 3
     private var frontmost: String?
     private var tap: EventTap?
     /// CGEvent sender ID -> alias, for buttons that arrive as ordinary events
@@ -96,29 +99,53 @@ final class Runner {
             }
             if tap == nil { print("event tap could not be created") }
         }
+        observeFrontmostApp()
+
         while true {
-            let now = Date()
-            if now >= nextScan {
-                nextScan = now.addingTimeInterval(3)
+            if Date() >= nextScan {
                 // The watcher does the real work; this is the backstop for an
                 // edit it could miss, and costs one stat on a tick that is
                 // already scanning for mice.
                 reload()
+                let before = mice.count
                 attach()
-            }
-            if now >= nextAppCheck {
-                nextAppCheck = now.addingTimeInterval(0.25)
-                let current = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-                if current != frontmost {
-                    frontmost = current
-                    for mouse in mice { applyState(mouse) }
-                }
+                scanInterval = mice.count == before ? min(scanInterval * 2, 30) : 3
+                nextScan = Date().addingTimeInterval(scanInterval)
+                // A mouse can also wake without announcing itself, so the
+                // frontmost app is re-read here as a cheap backstop.
+                updateFrontmost(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
             }
             for iface in interfaces {
                 iface.drain { handle($0, from: iface) }
             }
-            CFRunLoopRunInMode(.defaultMode, 0.02, true)
+            // Blocks until something actually happens — a HID report, an app
+            // switch, the config watcher, a signal — or until the next scan is
+            // due. Nothing here wakes on a timer of its own.
+            CFRunLoopRunInMode(.defaultMode, max(0.05, nextScan.timeIntervalSinceNow), true)
         }
+    }
+
+    // MARK: frontmost app
+
+    /// macOS says when the frontmost app changes, so whisker does not have to
+    /// keep asking. This is what selects the profile for device state; button
+    /// bindings read the frontmost app at press time instead, so a stale value
+    /// here can never mis-bind a click.
+    private func observeFrontmostApp() {
+        frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            self?.updateFrontmost(app?.bundleIdentifier, source: "event")
+        }
+    }
+
+    private func updateFrontmost(_ bundleID: String?, source: String = "poll") {
+        guard bundleID != frontmost else { return }
+        frontmost = bundleID
+        if debugReports { print("frontmost (\(source)): \(bundleID ?? "?")") }
+        for mouse in mice { applyState(mouse) }
     }
 
     // MARK: attaching
@@ -316,6 +343,8 @@ final class Runner {
         // since a mouse that slept or reconnected has lost everything.
         if report[0] == HIDPP.short, report[2] == 0x41 {
             detach(iface: iface, index: report[1])
+            // A device just announced itself, so stop backing off and look now.
+            scanInterval = 3
             nextScan = .distantPast
             return
         }

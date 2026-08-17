@@ -156,6 +156,9 @@ support is discovered at runtime (`whisker probe`).
 
 - No kernel or system extensions. Userland only: IOHIDManager for HID++
   report I/O, one CGEventTap for button remapping.
+- Idle means idle. Nothing wakes on a timer: the kernel reports config
+  changes, macOS reports app switches, and the mice report their own buttons.
+  A whisker with nothing to do costs about 0.01s of CPU per minute.
 - No persistent writes to the mouse. Only volatile settings are touched;
   a power cycle restores stock behavior.
 - Whisker dies safe: on exit it restores default button routing and
