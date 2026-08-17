@@ -71,8 +71,8 @@ func detectMice() -> [MouseTemplate] {
                                       match: matchString(for: name), version: version)
             if let feature = try? iface.featureIndex(0x1b04, index: index) {
                 mouse.buttons = controls(iface, index: index, feature: feature)
-                    .filter { $0.divertable && divertAllowlist.contains($0.cid) }
-                    .map(\.name)
+                    .filter(divertable)
+                    .map { configName(for: $0.cid) }
                     .sorted()
             } else {
                 mouse.needsTap = true

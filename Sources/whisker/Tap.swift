@@ -2,7 +2,11 @@ import CoreGraphics
 import Foundation
 
 /// macOS button numbers for the extra mouse buttons, in whisker's vocabulary.
+/// Anything beyond these is bindable as `button<n>`, so a mouse with more of
+/// them needs no table entry.
 let tapButtonNames: [Int64: String] = [2: "middle", 3: "back", 4: "forward"]
+
+func tapName(for button: Int64) -> String { tapButtonNames[button] ?? "button\(button)" }
 
 /// A CGEventTap for buttons that cannot be diverted over HID++ (the G305's).
 /// It suppresses the physical button and posts the bound action instead, and

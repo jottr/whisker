@@ -22,9 +22,27 @@ let controlNames: [UInt16: String] = [
 /// Features whisker needs; the probe exists to confirm they are there.
 let wanted: [UInt16] = [0x2201, 0x2110, 0x1b04, 0x8100]
 
-/// Buttons whisker may ever divert (design safety rule). Ordered by how
-/// harmless they are to borrow, which is the order --divert-test picks in.
-let divertAllowlist: [UInt16] = [0x53, 0x56, 0xc3, 0x52]
+/// Buttons whisker will never take over, whatever the device says about them:
+/// a mouse whose primary clicks stop working is a mouse you cannot use to fix
+/// the config. Everything else is decided by the device's own divertable flag,
+/// so a mouse whisker has never seen still offers all of its buttons.
+let divertDenylist: Set<UInt16> = [0x50, 0x51]
+
+/// Order --divert-test borrows a button in: the least disruptive first.
+let divertTestPreference: [UInt16] = [0x53, 0x56, 0xc3, 0x52]
+
+/// A control whisker is allowed to divert: the device says it can be, and it
+/// is not one of the two that must keep working.
+func divertable(_ control: Control) -> Bool {
+    control.divertable && !divertDenylist.contains(control.cid)
+}
+
+/// The name a config uses for a control. Known ones read as words; anything
+/// else is addressable by id, so an unfamiliar mouse is still fully bindable
+/// without whisker shipping a table for it.
+func configName(for cid: UInt16) -> String {
+    controlNames[cid] ?? "cid-\(hex(cid))"
+}
 
 struct Control {
     let cid: UInt16
@@ -254,7 +272,7 @@ func printControls(_ iface: HIDPPInterface, index: UInt8, feature: UInt8, versio
         if control.reprogrammable { traits.append("reprog") }
         if control.divertable { traits.append("divertable") }
         if control.persistable { traits.append("persist") }
-        if divertAllowlist.contains(control.cid) { traits.append("allowlisted") }
+        if divertable(control) { traits.append("bindable as \(configName(for: control.cid))") }
         print("      cid 0x\(hex(control.cid)) \(control.name.padding(toLength: 10, withPad: " ", startingAt: 0))"
               + "task 0x\(hex(control.taskID)) flags 0x\(hex(control.flags)) \(traits.joined(separator: " "))")
     }
@@ -267,11 +285,11 @@ func divertTestRun(_ devices: [ProbedDevice]) {
     print("\ndivert test — volatile only; powering the mouse off and on also clears it")
     for device in devices {
         guard let feature = device.reprogIndex else { continue }
-        guard let control = divertAllowlist.lazy
-            .compactMap({ cid in device.controls.first { $0.cid == cid && $0.divertable } })
+        let preferred = divertTestPreference.lazy
+            .compactMap { cid in device.controls.first { $0.cid == cid && divertable($0) } }
             .first
-        else {
-            print("  device \(device.index): no allowlisted divertable control")
+        guard let control = preferred ?? device.controls.first(where: divertable) else {
+            print("  device \(device.index): nothing divertable")
             continue
         }
         let target = DivertTarget(iface: device.iface, index: device.index, feature: feature, cid: control.cid)
@@ -436,6 +454,20 @@ func selftest() {
     precondition(config.mice["mx2s"] == "MX Master 2S", "mouse alias")
     precondition(config.buttons(alias: "mx2s") == ["back"], "buttons to divert")
     precondition(config.problems.count == 1, "one problem: the unknown button name")
+
+    // A mouse whisker ships no names for is still fully bindable: by control
+    // id over HID++, by button number through the tap.
+    precondition(cidForName("gesture") == 0xc3 && cidForName("cid-00d7") == 0xd7, "cid by name or id")
+    precondition(cidForName("cid-zz") == nil && cidForName("nonsense") == nil, "rejects nonsense")
+    precondition(tapButtonForName("back") == 3 && tapButtonForName("button7") == 7, "tap button by name or number")
+    precondition(tapButtonForName("button1") == nil, "the tap never binds the primary click")
+    precondition(configName(for: 0xc3) == "gesture" && configName(for: 0xd7) == "cid-00d7", "naming")
+
+    // The device says what may be diverted; whisker only refuses the two that
+    // must keep working.
+    precondition(divertable(Control(cid: 0x53, taskID: 0, flags: 0x31)), "back is divertable")
+    precondition(!divertable(Control(cid: 0x50, taskID: 0, flags: 0x31)), "left is never diverted")
+    precondition(!divertable(Control(cid: 0x53, taskID: 0, flags: 0x01)), "not divertable per the device")
 
     // The app binding wins where it applies; the default covers everywhere else.
     guard case .key(_, let flags)? = config.action(bundleID: "com.apple.Safari", alias: "mx2s", button: "back"),

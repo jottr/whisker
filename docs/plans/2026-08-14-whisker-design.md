@@ -125,8 +125,14 @@ option-5, and the option comes along automatically.
   Allowed: 0x2201 set, 0x2110 set, 0x1b04 setCidReporting, 0x8100
   setOnboardMode. DFU (0x00d0) and every flash write are forbidden in code.
   A power cycle of the mouse recovers any allowed state.
-- **Divert allowlist**: only known button CIDs (0x52, 0x53, 0x56, 0xc3)
-  may be diverted.
+- **Divert denylist**: the device decides what may be diverted — whisker
+  takes any control whose 0x1b04 flags say `divertable` — except left
+  (0x50) and right (0x51), which it refuses whatever the device claims. A
+  mouse whose primary clicks stop working is one you cannot use to fix the
+  config. The original rule was an allowlist of four known CIDs, which
+  meant a mouse whisker had no table for offered four buttons at most;
+  controls with no friendly name are addressable as `cid-00d7`, so a name
+  table is cosmetic rather than load-bearing.
 - **Un-divert on exit**: SIGTERM/SIGINT restore default divert, SmartShift
   and onboard mode, from a `DispatchSourceSignal` — a POSIX signal handler
   may not do runloop-pumped HID I/O, and `atexit` never runs on SIGKILL.

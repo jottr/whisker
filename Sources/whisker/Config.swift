@@ -142,6 +142,29 @@ let mouseButtons: [String: CGMouseButton] = [
 /// vocabulary for both commands.
 let cidsByName: [String: UInt16] = Dictionary(uniqueKeysWithValues: controlNames.map { ($1, $0) })
 
+/// A config name for a HID++ control: a known word, or `cid-00d7` for one
+/// whisker has no name for. Naming is the only thing a table would add, so an
+/// unfamiliar mouse is bindable today and a friendly name is a one-line
+/// addition to `controlNames` later.
+func cidForName(_ name: String) -> UInt16? {
+    if let cid = cidsByName[name] { return cid }
+    guard name.hasPrefix("cid-") else { return nil }
+    return UInt16(name.dropFirst(4), radix: 16)
+}
+
+/// The same for a mouse with no HID++ diversion, where macOS only offers
+/// button numbers: `middle`, `back`, `forward`, or `button7` for the rest.
+func tapButtonForName(_ name: String) -> Int64? {
+    if let number = tapButtonNames.first(where: { $0.value == name })?.key { return number }
+    guard name.hasPrefix("button"), let number = Int64(name.dropFirst(6)), number >= 2 else { return nil }
+    return number
+}
+
+/// Every way a config may name a button, for validation and error messages.
+func knownButtonName(_ name: String) -> Bool {
+    cidForName(name) != nil || tapButtonForName(name) != nil
+}
+
 // MARK: - config
 
 /// What one section says about one mouse: its buttons and its device state.
@@ -290,9 +313,10 @@ private func parseProfile(_ table: TOMLTable?, at path: String, into config: ino
                 }
             }
         default:
-            guard cidsByName[key] != nil else {
-                config.problems.append("\(path): unknown button \"\(key)\" "
-                                       + "(known: \(cidsByName.keys.sorted().joined(separator: ", ")))")
+            guard knownButtonName(key) else {
+                config.problems.append("\(path): unknown button \"\(key)\" — "
+                                       + "\(cidsByName.keys.sorted().joined(separator: ", ")), "
+                                       + "or cid-00d7 / button7 by id (whisker probe lists them)")
                 continue
             }
             guard let binding = value.table else {

@@ -107,11 +107,11 @@ final class Runner {
             tap = EventTap { [weak self] sender, button in
                 guard let self else { return nil }
                 let alias = senderAliases[sender]
-                let name = tapButtonNames[button]
-                let action = alias.flatMap { alias in
-                    name.flatMap { self.config.action(bundleID: self.frontmost, alias: alias, button: $0) }
+                let name = tapName(for: button)
+                let action = alias.flatMap {
+                    self.config.action(bundleID: self.frontmost, alias: $0, button: name)
                 }
-                Log.debug("tap: button \(name ?? "#\(button)") from \(deviceLabel(sender)) "
+                Log.debug("tap: button \(name) from \(deviceLabel(sender)) "
                           + "→ \(action == nil ? "passed through, whisker does not bind it" : "bound")")
                 // Genuinely unknown senders — not one of the receivers we know
                 // about — may mean the map went stale, so rebuild it once.
@@ -303,13 +303,18 @@ final class Runner {
         let available = controls(mouse.iface, index: mouse.index, feature: feature)
         var done: [String] = []
         for button in config.buttons(alias: mouse.alias).sorted() {
-            guard let cid = cidsByName[button] else { continue }
-            guard let control = available.first(where: { $0.cid == cid }), control.divertable else {
-                Log.warn("\(mouse.name): \(button) cannot be diverted on this mouse")
+            guard let cid = cidForName(button) else { continue }
+            guard let control = available.first(where: { $0.cid == cid }) else {
+                // Says which names would have worked, since a typo and a
+                // button this mouse lacks look identical from the config.
+                Log.warn("\(mouse.name): no \(button) on this mouse — it has "
+                         + available.filter(divertable).map { configName(for: $0.cid) }.sorted()
+                            .joined(separator: ", "))
                 continue
             }
-            guard divertAllowlist.contains(cid) else {
-                Log.warn("\(mouse.name): \(button) is not on the divert allowlist")
+            guard divertable(control) else {
+                Log.warn("\(mouse.name): \(button) cannot be diverted"
+                         + (divertDenylist.contains(cid) ? " — whisker never takes over left or right" : ""))
                 continue
             }
             do {

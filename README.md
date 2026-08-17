@@ -115,6 +115,16 @@ smartshift = "off"
 back = { key = "[", mods = ["cmd"] }
 ```
 
+Button names come from the mouse itself. `whisker probe` lists every control
+it reports, and anything it marks divertable can be bound — by name where
+whisker knows one (`back`, `forward`, `middle`, `gesture`), or by id otherwise
+(`cid-00d7`). A mouse with no HID++ diversion goes through the event tap, where
+macOS offers only numbers: `middle`, `back`, `forward`, or `button7` and up.
+
+So an unfamiliar mouse needs no template and no code change — only left and
+right click are refused, since a mouse whose primary buttons stop working is
+one you cannot use to fix the config.
+
 Anything you don't set keeps whatever the mouse had when whisker started, and
 that is what it gets back when whisker exits. Device writes wait until no
 diverted button is held, so a setting never changes under a drag.
