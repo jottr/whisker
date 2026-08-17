@@ -271,14 +271,23 @@ private func parseProfile(_ table: TOMLTable?, at path: String, into config: ino
             }
             profile.state.dpi = UInt16(dpi)
         case "smartshift":
-            // "off" is the wheel spinning freely; a number is the ratchet
-            // threshold, i.e. how hard you have to flick to disengage it.
-            if let word = value.string, ["off", "freewheel", "free"].contains(word.lowercased()) {
-                profile.state.smartshift = .freewheel
-            } else if let threshold = value.int, (1...255).contains(threshold) {
-                profile.state.smartshift = .ratchet(UInt8(threshold))
-            } else {
-                config.problems.append("\(path).smartshift: expected \"off\" or a threshold of 1-255")
+            // It is a toggle: "off" frees the wheel, "on" makes it ratchet.
+            // The number is the same toggle plus a tuning knob — the flick
+            // strength that disengages the ratchet — and 0 means "ratchet, and
+            // keep whatever threshold the mouse already has".
+            switch value.string?.lowercased() {
+            case "off", "freewheel", "free": profile.state.smartshift = .freewheel
+            case "on", "ratchet", "click": profile.state.smartshift = .ratchet(0)
+            case .some:
+                config.problems.append("\(path).smartshift: expected \"on\", \"off\", or a "
+                                       + "flick threshold of 1-255")
+            case nil:
+                if let threshold = value.int, (1...255).contains(threshold) {
+                    profile.state.smartshift = .ratchet(UInt8(threshold))
+                } else {
+                    config.problems.append("\(path).smartshift: expected \"on\", \"off\", or a "
+                                           + "flick threshold of 1-255")
+                }
             }
         default:
             guard cidsByName[key] != nil else {

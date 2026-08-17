@@ -13,12 +13,13 @@ match = "G305"
 # anywhere in this file gets diverted; in apps with no binding it falls back to
 # the ordinary button it would have been.
 #
-# smartshift: "off" frees the wheel to spin, a number is the ratchet threshold
-# (how hard you have to flick to break out of the clicks). dpi is dots per inch.
+# smartshift toggles the wheel: "on" ratchets, "off" spins freely. A number
+# (1-255) also ratchets, and tunes how hard you must flick to break out of the
+# clicks — lower frees the wheel more eagerly. dpi is dots per inch.
 # Anything left unset keeps whatever the mouse had when whisker started, and
 # that is also what it gets back on exit.
 [defaults.mx2s]
-smartshift = 16
+smartshift = "on"
 gesture = { run = "open -a 'Mission Control'" }
 
 [defaults.g305]
@@ -38,7 +39,7 @@ forward = { key = "]", mods = ["cmd", "shift"] }
 # divertable). Actions: key = "…", button = "left|right|middle", run = "…",
 # each with optional mods = ["cmd", "shift", "alt", "ctrl", "fn"].
 [app."com.autodesk.fusion360".mx2s]
-smartshift = 8                                  # firm ratchet for stepping through history
+smartshift = 200                                # stiff: stays ratcheting through long flicks
 back = { button = "middle", mods = ["shift"] }  # orbit
 forward = { button = "middle" }                 # pan
 

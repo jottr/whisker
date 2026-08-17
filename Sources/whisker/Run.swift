@@ -83,6 +83,18 @@ final class Runner {
         }
         // The tap covers buttons no mouse can divert, and retypes movement
         // into drags while a synthetic button is held. Both need Accessibility.
+        if !AXIsProcessTrusted() {
+            // Without this there is no tap, so buttons that cannot be diverted
+            // do nothing and never even appear in the log — which looks like
+            // whisker not seeing the mouse at all.
+            Log.error("NO ACCESSIBILITY GRANT — buttons that cannot be diverted will be ignored, "
+                      + "and no synthetic keys or clicks can be posted")
+            Log.error("grant it to \(CommandLine.arguments.first ?? "this binary") in System Settings "
+                      + "> Privacy & Security > Accessibility")
+            // The grant follows the code signature, and a rebuilt binary has a
+            // new one unless it is signed with a stable identity.
+            Log.error("a rebuild invalidates the grant unless WHISKER_SIGN_IDENTITY is set — see the README")
+        }
         if AXIsProcessTrusted() {
             tap = EventTap { [weak self] sender, button in
                 guard let self else { return nil }
@@ -94,6 +106,8 @@ final class Runner {
                 Log.debug("tap: button \(name ?? "#\(button)") from \(alias ?? "an unknown device") "
                           + "→ \(action == nil ? "passed through, whisker does not bind it" : "bound")")
                 return action
+            } describe: { [weak self] sender in
+                self?.senderAliases[sender] ?? "an unknown device"
             }
             if tap == nil { Log.error("event tap could not be created") }
         }
@@ -473,10 +487,6 @@ func run(configPath: String) -> Never {
     guard !interfaces.isEmpty else {
         Log.error("no Logitech receiver found")
         exit(1)
-    }
-    if !AXIsProcessTrusted() {
-        Log.warn("no Accessibility grant, so synthetic events will be dropped — add the app "
-                 + "running whisker under Privacy & Security > Accessibility")
     }
 
     let sources = restoreOnSignal()

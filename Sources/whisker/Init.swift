@@ -164,12 +164,13 @@ func section(for mouse: MouseTemplate) -> String {
     out += "[defaults.\(mouse.alias)]\n"
     if mouse.unseen {
         out += "# dpi = 1600            # if it has adjustable dpi\n"
-            + "# smartshift = 16       # if it has a ratcheting wheel; \"off\" frees it\n"
+            + "# smartshift = \"on\"     # if it has a ratcheting wheel; \"off\" frees it\n"
     } else {
         if let dpi = mouse.dpi { out += "# dpi = \(dpi)\n" }
         if let smartshift = mouse.smartshift {
-            let now = smartshift.mode == 1 ? "free-spinning now" : "ratcheting now"
-            out += "# smartshift = \(smartshift.threshold)   # \(now); \"off\" frees the wheel\n"
+            let free = smartshift.mode == 1
+            out += "# smartshift = \"\(free ? "off" : "on")\"   # \(free ? "free-spinning" : "ratcheting") "
+                + "now; a number (1-255) tunes the flick that frees the wheel\n"
         }
     }
     // An unattached mouse gets the buttons every Logitech mouse tends to have;

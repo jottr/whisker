@@ -108,7 +108,7 @@ Bind a button in one app and it keeps its ordinary behavior everywhere else.
 match = "MX Master 2S"          # substring of the name `whisker probe` prints
 
 [defaults.mx2s]
-smartshift = 16                 # ratchet threshold; "off" frees the wheel
+smartshift = "on"               # ratcheting wheel; "off" frees it to spin
 
 [app."com.apple.Safari".mx2s]
 smartshift = "off"
@@ -141,8 +141,8 @@ just restart      # after changing the binary or the grant
 just uninstall    # stop and remove; leaves your config alone
 ```
 
-`install` copies `whisker.example.toml` to `~/.config/whisker/whisker.toml` if
-you don't have one yet, and generates the agent from
+`install` runs `whisker init` for you if you have no config yet, and generates
+the agent from
 [launchagent.plist.in](launchagent.plist.in). launchd restarts whisker if it
 dies, no faster than every 10 seconds — which is also what happens when no
 receiver is plugged in, since whisker exits rather than idling.

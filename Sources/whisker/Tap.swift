@@ -12,15 +12,25 @@ let tapButtonNames: [Int64: String] = [2: "middle", 3: "back", 4: "forward"]
 final class EventTap {
     /// Physical (sender, button) -> what to do, or nil to leave it alone.
     private let decide: (_ sender: Int64, _ button: Int64) -> Action?
+    /// Which mouse a sender is, for logging only.
+    private let describe: (_ sender: Int64) -> String
     private var port: CFMachPort?
     private var latched: [Int64: () -> Void] = [:]
 
-    init?(decide: @escaping (_ sender: Int64, _ button: Int64) -> Action?) {
+    init?(decide: @escaping (_ sender: Int64, _ button: Int64) -> Action?,
+          describe: @escaping (_ sender: Int64) -> String) {
         self.decide = decide
+        self.describe = describe
         let mask = (1 << CGEventType.otherMouseDown.rawValue)
             | (1 << CGEventType.otherMouseUp.rawValue)
             | (1 << CGEventType.mouseMoved.rawValue)
             | (1 << CGEventType.otherMouseDragged.rawValue)
+            // Watched so they can be seen, never bound: whisker remapping the
+            // left button is how a machine becomes unusable.
+            | (1 << CGEventType.leftMouseDown.rawValue)
+            | (1 << CGEventType.leftMouseUp.rawValue)
+            | (1 << CGEventType.rightMouseDown.rawValue)
+            | (1 << CGEventType.rightMouseUp.rawValue)
         guard let port = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
             eventsOfInterest: CGEventMask(mask),
@@ -41,6 +51,12 @@ final class EventTap {
         let pass = Unmanaged.passUnretained(event)
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            // macOS kills a tap whose callback is too slow, and everything it
+            // would have handled is simply gone until it is re-enabled. Worth
+            // saying out loud: silently dropped presses look like a mouse that
+            // is not being seen at all.
+            Log.warn("event tap disabled by \(type == .tapDisabledByTimeout ? "timeout" : "user input")"
+                     + " — re-enabling; presses in the meantime were passed through untouched")
             if let port { CGEvent.tapEnable(tap: port, enable: true) }
             return pass
 
@@ -57,6 +73,16 @@ final class EventTap {
             else { return pass }
             event.type = .otherMouseDragged
             event.setIntegerValueField(.mouseEventButtonNumber, value: button)
+            return pass
+
+        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp:
+            // Observed only, and only at trace: these are the events a person
+            // generates hundreds of times an hour.
+            if Log.level >= .trace {
+                let side = type == .leftMouseDown || type == .leftMouseUp ? "left" : "right"
+                let updown = type == .leftMouseDown || type == .rightMouseDown ? "down" : "up"
+                Log.trace("tap: \(side) \(updown) from \(describe(event.getIntegerValueField(senderField)))")
+            }
             return pass
 
         case .otherMouseDown, .otherMouseUp:

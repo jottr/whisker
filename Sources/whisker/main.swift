@@ -454,6 +454,9 @@ func selftest() {
 
     [app."com.apple.Safari".mx2s]
     smartshift = "off"
+
+    [app."com.apple.Finder".mx2s]
+    smartshift = "on"
     """)
     precondition(stateful.problems.isEmpty, "state keys are not button names")
     precondition(stateful.state(bundleID: nil, alias: "mx2s") == DeviceState(dpi: 1000, smartshift: .ratchet(16)),
@@ -464,6 +467,11 @@ func selftest() {
     // And an unset field falls through to what the mouse had at startup.
     precondition(DeviceState(dpi: nil, smartshift: .freewheel).over(DeviceState(dpi: 800, smartshift: .ratchet(9)))
                  == DeviceState(dpi: 800, smartshift: .freewheel), "baseline floor")
+    // "on" is the toggle without a threshold: ratchet, keeping whatever the
+    // mouse already had (0 means "leave that byte alone" on the wire).
+    precondition(stateful.state(bundleID: "com.apple.Finder", alias: "mx2s").smartshift == .ratchet(0),
+                 "smartshift on")
+    precondition(writeAllowlist[0x2110] == [1], "smartshift writes only the mode set")
 
     // The flash-writing functions of 0x8100 must never be reachable.
     precondition(writeAllowlist[0x8100] == [1], "onboard profiles: only setOnboardMode")

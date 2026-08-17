@@ -13,6 +13,9 @@ default:
 
 build:
     swift build
+    # Signing the dev binary too: an Accessibility grant follows the code
+    # signature, so with a stable WHISKER_SIGN_IDENTITY it survives rebuilds.
+    codesign --force --sign "{{identity}}" .build/debug/whisker
 
 check: build
     swift run whisker selftest
@@ -29,12 +32,14 @@ init *ARGS:
 adopt *ARGS:
     swift run whisker adopt {{ARGS}}
 
-run *ARGS:
-    swift run whisker run {{ARGS}}
+# Run the built binary directly, not through `swift run`: the wrapper leaves
+# whisker outside the terminal's process group, where ctrl-c never reaches it.
+run *ARGS: build
+    .build/debug/whisker run {{ARGS}}
 
 # Run in the foreground and watch everything it does.
-watch *ARGS:
-    swift run whisker run -v {{ARGS}}
+watch *ARGS: build
+    .build/debug/whisker run -v {{ARGS}}
 
 # Build, sign, and start whisker at login.
 install:
