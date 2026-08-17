@@ -60,10 +60,13 @@ final class EventTap {
             return pass
 
         case .otherMouseDown, .otherMouseUp:
+            let button = event.getIntegerValueField(.mouseEventButtonNumber)
             // Our own synthetic events go straight through, or we would remap
             // the thing we just posted.
-            guard event.getIntegerValueField(.eventSourceUserData) != whiskerStamp else { return pass }
-            let button = event.getIntegerValueField(.mouseEventButtonNumber)
+            guard event.getIntegerValueField(.eventSourceUserData) != whiskerStamp else {
+                Log.trace("tap: our own button \(button) \(type == .otherMouseDown ? "down" : "up")")
+                return pass
+            }
             if type == .otherMouseDown {
                 let sender = event.getIntegerValueField(senderField)
                 guard let action = decide(sender, button) else { return pass }
@@ -71,7 +74,11 @@ final class EventTap {
                 return nil
             }
             // Only swallow the release of a press we swallowed.
-            guard let release = latched.removeValue(forKey: button) else { return pass }
+            guard let release = latched.removeValue(forKey: button) else {
+                Log.trace("tap: button \(button) up, not ours")
+                return pass
+            }
+            Log.debug("tap: button \(button) released")
             release()
             return nil
 

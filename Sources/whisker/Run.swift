@@ -91,8 +91,8 @@ final class Runner {
                 let action = alias.flatMap { alias in
                     name.flatMap { self.config.action(bundleID: self.frontmost, alias: alias, button: $0) }
                 }
-                Log.debug("tap: sender \(sender) → \(alias ?? "unknown") button "
-                          + "\(name ?? "\(button)") → \(action == nil ? "passed through" : "bound")")
+                Log.debug("tap: button \(name ?? "#\(button)") from \(alias ?? "an unknown device") "
+                          + "→ \(action == nil ? "passed through, whisker does not bind it" : "bound")")
                 return action
             }
             if tap == nil { Log.error("event tap could not be created") }
@@ -206,9 +206,18 @@ final class Runner {
                 mice.append(mouse)
                 // Every attached mouse says so, including one whose buttons
                 // only exist to the tap — otherwise it looks unrecognised.
-                let coverage = diverted.isEmpty
-                    ? (mouse.features[0x1b04] == nil ? "buttons via the event tap" : "no buttons diverted")
-                    : "diverted \(diverted.joined(separator: ", "))"
+                let coverage: String
+                if !diverted.isEmpty {
+                    coverage = "diverted \(diverted.joined(separator: ", "))"
+                } else if config.buttons(alias: alias).isEmpty {
+                    // The commonest "why is nothing happening": a generated
+                    // config has every binding commented out.
+                    coverage = "no buttons bound in \(path)"
+                } else {
+                    coverage = mouse.features[0x1b04] == nil
+                        ? "buttons handled by the event tap"
+                        : "no buttons diverted"
+                }
                 Log.info("\(mouse.name) → \(mouse.alias) (device \(index)): \(coverage)")
             }
         }
@@ -368,7 +377,9 @@ final class Runner {
     }
 
     private func release(_ mouse: Mouse, _ cid: UInt16) {
-        mouse.latched.removeValue(forKey: cid)?()
+        guard let release = mouse.latched.removeValue(forKey: cid) else { return }
+        Log.debug("\(mouse.alias) \(controlNames[cid] ?? "cid 0x\(hex(cid))") released")
+        release()
     }
 
     // MARK: config
