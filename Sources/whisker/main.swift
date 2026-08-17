@@ -568,6 +568,33 @@ setvbuf(stdout, nil, _IOLBF, 0)
 
 let args = Array(CommandLine.arguments.dropFirst())
 let options = Options(Array(args.dropFirst()))
+
+/// Flags each command understands. Anything else is a typo worth stopping for,
+/// rather than silently doing something the user did not ask for.
+let knownFlags: [String: Set<String>] = [
+    "run": ["--config"],
+    "init": ["--config", "--stdout", "--force"],
+    "adopt": ["--config", "--yes"],
+    "probe": ["--divert-test", "--tap"],
+    "reload": [],
+    "selftest": [],
+]
+
+if let command = args.first, let allowed = knownFlags[command] {
+    if let unknown = options.flags.subtracting(allowed).sorted().first {
+        print("\(command) does not take \(unknown)")
+        print("run `whisker help` for what it does take")
+        exit(2)
+    }
+    // `whisker run init` meant `whisker init`: taking arguments a command has
+    // no use for and starting the daemon anyway is how that turns into a
+    // process that looks hung.
+    if ["run", "reload", "selftest"].contains(command), let extra = options.positional.first {
+        print("\(command) takes no arguments — did you mean `whisker \(extra)`?")
+        exit(2)
+    }
+}
+
 switch args.first {
 case "init":
     initConfig(names: options.positional, path: options.config ?? defaultConfigPath(),

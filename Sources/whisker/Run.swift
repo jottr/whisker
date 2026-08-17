@@ -100,6 +100,10 @@ final class Runner {
             if tap == nil { print("event tap could not be created") }
         }
         observeFrontmostApp()
+        // It is a daemon: it holds the diverted buttons and the device state
+        // for as long as it runs, and puts them back when it stops. Saying so
+        // is the difference between "running" and "hung".
+        print("running — reloads when you save the config, ctrl-c to stop")
 
         while true {
             if Date() >= nextScan {
