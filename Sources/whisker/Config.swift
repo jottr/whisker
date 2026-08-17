@@ -180,6 +180,28 @@ struct Config {
     }
 }
 
+/// Command line: `--config <path>`, bare `--flags`, and positional arguments
+/// (mouse model names).
+struct Options {
+    var positional: [String] = []
+    var flags: Set<String> = []
+    var config: String?
+
+    init(_ args: [String]) {
+        var index = 0
+        while index < args.count {
+            let arg = args[index]
+            if arg == "--config", index + 1 < args.count {
+                config = args[index + 1]
+                index += 2
+                continue
+            }
+            if arg.hasPrefix("--") { flags.insert(arg) } else { positional.append(arg) }
+            index += 1
+        }
+    }
+}
+
 func defaultConfigPath() -> String {
     let base = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]
         ?? NSHomeDirectory() + "/.config"

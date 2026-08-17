@@ -480,6 +480,17 @@ func selftest() {
         MouseTemplate(name: "MX Master 2S", alias: "mxmaster", match: "MX Master 2S"),
     ])
     precondition(twins.map(\.alias) == ["mxmaster", "mxmaster2"], "alias collision")
+    // Adopting must not reuse an alias the existing config already spends.
+    precondition(uniqued([MouseTemplate(name: "MX Master 2S", alias: "mxmaster", match: "MX Master 2S")],
+                         taken: ["mxmaster"]).map(\.alias) == ["mxmaster2"], "alias taken by the config")
+
+    let existing = try! parseConfig("[mouse.mx2s]\nmatch = \"MX Master 2S\"\n")
+    precondition(alreadyAdopted("Wireless Mouse MX Master 2S", in: existing), "matched by substring")
+    precondition(!alreadyAdopted("G305 Lightspeed Wireless Gaming Mouse", in: existing), "a new mouse is new")
+
+    let parsed = Options(["--config", "/tmp/x.toml", "G305", "--yes"])
+    precondition(parsed.config == "/tmp/x.toml" && parsed.positional == ["G305"]
+                 && parsed.flags == ["--yes"], "option parsing")
 
     // Whatever init prints has to be a config whisker can read back, with the
     // bindings commented out so a fresh file changes nothing.
@@ -506,15 +517,24 @@ func selftest() {
 setvbuf(stdout, nil, _IOLBF, 0)
 
 let args = Array(CommandLine.arguments.dropFirst())
+let options = Options(Array(args.dropFirst()))
 switch args.first {
-case "init": initConfig(names: Array(args.dropFirst()))
-case "probe" where args.contains("--tap"): tapProbe()
-case "probe": probe(divertTest: args.contains("--divert-test"))
-case "run":
-    let flag = args.firstIndex(of: "--config").map { $0 + 1 } ?? args.count
-    run(configPath: flag < args.count ? args[flag] : defaultConfigPath())
+case "init": initConfig(names: options.positional)
+case "adopt":
+    adoptConfig(names: options.positional, path: options.config ?? defaultConfigPath(),
+                assumeYes: options.flags.contains("--yes"))
+case "probe" where options.flags.contains("--tap"): tapProbe()
+case "probe": probe(divertTest: options.flags.contains("--divert-test"))
+case "run": run(configPath: options.config ?? defaultConfigPath())
 case "selftest": selftest()
 default:
-    print("usage: whisker run [--config <path>] | init [model…] | probe [--divert-test|--tap] | selftest")
+    print("""
+    usage: whisker <command>
+      run [--config <path>]        the daemon
+      init [model…]                print a config for the mice attached now
+      adopt [model…] [--yes]       add a mouse to an existing config
+      probe [--divert-test|--tap]  what the hardware supports
+      selftest
+    """)
     exit(2)
 }

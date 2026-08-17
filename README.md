@@ -50,6 +50,23 @@ mouse whisker has never seen describes itself correctly. Everything is
 commented out, so a fresh file changes nothing until you edit it.
 [whisker.example.toml](whisker.example.toml) is the syntax reference.
 
+Got a new mouse? `just adopt` finds the ones missing from your config, shows
+what each supports, and asks before adding it:
+
+```
+$ whisker adopt
+found MX Master 3S — buttons: back, forward, gesture, middle, dpi 1000, wheel ratcheting
+adopt it as [mouse.mxmaster]? [y/N] y
+adopted MX Master 3S into ~/.config/whisker/whisker.toml
+```
+
+It appends and never rewrites, so your comments and ordering survive — the one
+rule the config tooling holds to. A mouse already covered by a `match` line is
+skipped, aliases never collide with ones you're using, and with no terminal to
+ask (a pipe, a script) it prints the sections instead of editing anything.
+`--yes` adopts without asking; naming a model (`whisker adopt "G502"`) works
+for a mouse that isn't plugged in.
+
 `whisker run` picks up saved changes within a few seconds, no restart. Bind a
 button in one app and it keeps its ordinary behavior everywhere else.
 

@@ -24,6 +24,10 @@ probe *ARGS:
 init *ARGS:
     swift run whisker init {{ARGS}}
 
+# Add a mouse to an existing config, asking about each one found.
+adopt *ARGS:
+    swift run whisker adopt {{ARGS}}
+
 run *ARGS:
     swift run whisker run {{ARGS}}
 

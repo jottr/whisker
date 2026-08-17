@@ -39,9 +39,10 @@ func aliasString(for name: String) -> String {
     return String(alias.prefix(16))
 }
 
-/// Aliases have to be unique: two of the same model would otherwise collide.
-func uniqued(_ mice: [MouseTemplate]) -> [MouseTemplate] {
-    var seen: Set<String> = []
+/// Aliases have to be unique: two of the same model would otherwise collide,
+/// as would a new mouse whose alias is already used in an existing config.
+func uniqued(_ mice: [MouseTemplate], taken: Set<String> = []) -> [MouseTemplate] {
+    var seen: Set<String> = taken
     return mice.map { mouse in
         var mouse = mouse
         var candidate = mouse.alias
@@ -126,43 +127,7 @@ func renderConfig(_ mice: [MouseTemplate]) -> String {
         return out
     }
 
-    for mouse in uniqued(mice) {
-        out += "[mouse.\(mouse.alias)]\nmatch = \"\(mouse.match)\"\n\n"
-        out += "# \(mouse.name)"
-        if let version = mouse.version { out += " — HID++ \(version)" }
-        out += "\n"
-
-        if mouse.unseen {
-            out += "# Not attached, so whisker could not read what it supports. Re-run\n"
-                + "# `whisker init` with it awake to fill in the details below.\n"
-        } else if mouse.needsTap {
-            out += "# No HID++ button diversion (0x1b04), so its buttons go through the\n"
-                + "# event tap, which sees only: \(tapButtonNames.values.sorted().joined(separator: ", ")).\n"
-        } else if mouse.buttons.isEmpty {
-            out += "# No divertable buttons whisker is allowed to take over.\n"
-        } else {
-            out += "# Bindable buttons: \(mouse.buttons.joined(separator: ", ")).\n"
-        }
-
-        out += "[defaults.\(mouse.alias)]\n"
-        if mouse.unseen {
-            out += "# dpi = 1600            # if it has adjustable dpi\n"
-                + "# smartshift = 16       # if it has a ratcheting wheel; \"off\" frees it\n"
-        } else {
-            if let dpi = mouse.dpi { out += "# dpi = \(dpi)\n" }
-            if let smartshift = mouse.smartshift {
-                let now = smartshift.mode == 1 ? "free-spinning now" : "ratcheting now"
-                out += "# smartshift = \(smartshift.threshold)   # \(now); \"off\" frees the wheel\n"
-            }
-        }
-        // An unattached mouse gets the buttons every Logitech mouse tends to
-        // have; a detected one gets exactly what it reported.
-        let buttons = mouse.unseen || mouse.needsTap ? ["back", "forward", "middle"] : mouse.buttons
-        for button in buttons {
-            out += "# \(button) = \(suggestion(for: button))\n"
-        }
-        out += "\n"
-    }
+    for mouse in uniqued(mice) { out += section(for: mouse) }
 
     let alias = uniqued(mice)[0].alias
     out += """
@@ -175,6 +140,45 @@ func renderConfig(_ mice: [MouseTemplate]) -> String {
 
     """
     return out
+}
+
+/// One mouse's two sections. Shared so `init` and `adopt` cannot drift.
+func section(for mouse: MouseTemplate) -> String {
+    var out = "[mouse.\(mouse.alias)]\nmatch = \"\(mouse.match)\"\n\n"
+    out += "# \(mouse.name)"
+    if let version = mouse.version { out += " — HID++ \(version)" }
+    out += "\n"
+
+    if mouse.unseen {
+        out += "# Not attached, so whisker could not read what it supports. Re-run\n"
+            + "# with it awake to fill in the details below.\n"
+    } else if mouse.needsTap {
+        out += "# No HID++ button diversion (0x1b04), so its buttons go through the\n"
+            + "# event tap, which sees only: \(tapButtonNames.values.sorted().joined(separator: ", ")).\n"
+    } else if mouse.buttons.isEmpty {
+        out += "# No divertable buttons whisker is allowed to take over.\n"
+    } else {
+        out += "# Bindable buttons: \(mouse.buttons.joined(separator: ", ")).\n"
+    }
+
+    out += "[defaults.\(mouse.alias)]\n"
+    if mouse.unseen {
+        out += "# dpi = 1600            # if it has adjustable dpi\n"
+            + "# smartshift = 16       # if it has a ratcheting wheel; \"off\" frees it\n"
+    } else {
+        if let dpi = mouse.dpi { out += "# dpi = \(dpi)\n" }
+        if let smartshift = mouse.smartshift {
+            let now = smartshift.mode == 1 ? "free-spinning now" : "ratcheting now"
+            out += "# smartshift = \(smartshift.threshold)   # \(now); \"off\" frees the wheel\n"
+        }
+    }
+    // An unattached mouse gets the buttons every Logitech mouse tends to have;
+    // a detected one gets exactly what it reported.
+    let buttons = mouse.unseen || mouse.needsTap ? ["back", "forward", "middle"] : mouse.buttons
+    for button in buttons {
+        out += "# \(button) = \(suggestion(for: button))\n"
+    }
+    return out + "\n"
 }
 
 /// A plausible starting binding, so the file reads as an example rather than
@@ -193,6 +197,106 @@ func warn(_ message: String) {
     FileHandle.standardError.write(Data((message + "\n").utf8))
 }
 
+/// Whether an existing config already claims this device, by the same rule the
+/// daemon uses to match a device to an alias.
+func alreadyAdopted(_ name: String, in config: Config) -> Bool {
+    config.mice.values.contains { name.localizedCaseInsensitiveContains($0) }
+}
+
+/// One line describing what a mouse can do, so the answer to "adopt this?" is
+/// an informed one.
+func summary(of mouse: MouseTemplate) -> String {
+    if mouse.unseen { return "not attached — sections only, re-run with it awake for details" }
+    var parts: [String] = []
+    parts.append(mouse.needsTap
+        ? "buttons via the event tap (back, forward, middle)"
+        : mouse.buttons.isEmpty ? "no divertable buttons" : "buttons: \(mouse.buttons.joined(separator: ", "))")
+    if let dpi = mouse.dpi { parts.append("dpi \(dpi)") }
+    if let smartshift = mouse.smartshift {
+        parts.append("wheel \(smartshift.mode == 1 ? "free-spinning" : "ratcheting")")
+    }
+    return parts.joined(separator: ", ")
+}
+
+func ask(_ question: String) -> Bool {
+    FileHandle.standardError.write(Data("\(question) [y/N] ".utf8))
+    guard let answer = readLine(strippingNewline: true)?.lowercased() else { return false }
+    return answer == "y" || answer == "yes"
+}
+
+/// `whisker adopt [model…] [--yes]` — add a mouse to a config that already
+/// exists, asking about each one it finds. Confirmed sections are appended:
+/// whisker never rewrites your config, because re-serialising TOML would throw
+/// away the comments that document it. Appending only adds bytes at the end.
+func adoptConfig(names: [String], path: String, assumeYes: Bool) {
+    let config: Config
+    do {
+        config = try loadConfig(path)
+    } catch {
+        warn("cannot read \(path): \(error.localizedDescription)")
+        warn("fix the config first — adopt appends to it and will not rewrite it")
+        exit(1)
+    }
+
+    let candidates = names.isEmpty ? detectMice() : namedMice(names)
+    let fresh = candidates.filter { !alreadyAdopted($0.name, in: config) }
+    let known = candidates.count - fresh.count
+    if known > 0 { warn("already in the config: \(known) mouse\(known == 1 ? "" : "es")") }
+    guard !fresh.isEmpty else {
+        warn(candidates.isEmpty ? "no mouse to adopt" : "nothing new to adopt")
+        exit(0)
+    }
+
+    // Aliases must not collide with the ones the config already uses.
+    let candidatesWithAliases = uniqued(fresh, taken: Set(config.mice.keys))
+
+    // Without a terminal there is nobody to ask, and appending unasked would
+    // be a surprise edit to the user's file.
+    let interactive = isatty(FileHandle.standardInput.fileDescriptor) == 1
+    guard interactive || assumeYes else {
+        print(candidatesWithAliases.map(section(for:)).joined(), terminator: "")
+        warn("not a terminal, so nothing was written — pipe this in, or run with --yes")
+        return
+    }
+
+    var chosen: [MouseTemplate] = []
+    for mouse in candidatesWithAliases {
+        warn("found \(mouse.name) — \(summary(of: mouse))")
+        if assumeYes || ask("adopt it as [mouse.\(mouse.alias)]?") { chosen.append(mouse) }
+    }
+    guard !chosen.isEmpty else {
+        warn("adopted nothing")
+        return
+    }
+    let sections = chosen.map(section(for:)).joined()
+    let adopted = chosen.map(\.name).joined(separator: ", ")
+
+    guard let handle = FileHandle(forWritingAtPath: path) else {
+        warn("cannot write \(path)")
+        exit(1)
+    }
+    defer { try? handle.close() }
+    let existing = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+    handle.seekToEndOfFile()
+    // A file that does not end in a newline would otherwise glue its last line
+    // to the new section header.
+    handle.write(Data(((existing.hasSuffix("\n") ? "" : "\n") + "\n" + sections).utf8))
+    warn("adopted \(adopted) into \(path) — a running whisker picks it up within a few seconds")
+}
+
+/// Named mice, filled in from the hardware when one of them is attached.
+func namedMice(_ names: [String]) -> [MouseTemplate] {
+    let attached = detectMice()
+    return names.map { name in
+        if let known = attached.first(where: { $0.name.localizedCaseInsensitiveContains(name) }) {
+            return known
+        }
+        var mouse = MouseTemplate(name: name, alias: aliasString(for: name), match: matchString(for: name))
+        mouse.unseen = true
+        return mouse
+    }
+}
+
 /// `whisker init [model…]` — TOML on stdout, prose on stderr, so it can be
 /// redirected straight into a config file.
 func initConfig(names: [String]) {
@@ -207,15 +311,7 @@ func initConfig(names: [String]) {
     } else {
         // Named mice may not be attached, so there is nothing to interrogate;
         // the file gets the sections and a note to re-run with them awake.
-        let attached = detectMice()
-        mice = names.map { name in
-            if let known = attached.first(where: { $0.name.localizedCaseInsensitiveContains(name) }) {
-                return known
-            }
-            var mouse = MouseTemplate(name: name, alias: aliasString(for: name), match: matchString(for: name))
-            mouse.unseen = true
-            return mouse
-        }
+        mice = namedMice(names)
     }
     print(renderConfig(mice), terminator: "")
     warn("write it with: whisker init > \(defaultConfigPath())")
