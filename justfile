@@ -41,7 +41,7 @@ install:
     codesign --force --sign "{{identity}}" "{{prefix}}/bin/whisker"
     # Seeded from the mice attached right now, so the aliases and buttons are
     # the real ones; whisker.example.toml stays the syntax reference.
-    [ -f "{{config}}" ] || "{{prefix}}/bin/whisker" init > "{{config}}"
+    [ -f "{{config}}" ] || "{{prefix}}/bin/whisker" init --config "{{config}}"
     sed -e 's|@LABEL@|{{label}}|' -e 's|@BIN@|{{prefix}}/bin/whisker|' -e 's|@LOG@|{{log}}|' \
         launchagent.plist.in > "{{agent}}"
     launchctl bootout "gui/$(id -u)/{{label}}" 2>/dev/null || true

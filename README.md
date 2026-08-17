@@ -39,9 +39,13 @@ just run                   # the daemon
 Generate a config for the mice you actually own:
 
 ```sh
-just init                          # or: whisker init > ~/.config/whisker/whisker.toml
+just init                          # writes ~/.config/whisker/whisker.toml
 just init "MX Master 3S" "G502"    # for mice that aren't plugged in
+just init --stdout                 # print it instead, to pipe or inspect
 ```
+
+It refuses to replace a config you already have — use `just adopt` to add a
+mouse, or `--force` if you really want to start over.
 
 `init` asks each attached mouse what it supports and writes a config with the
 right aliases, its real DPI and wheel settings, and one commented-out line per

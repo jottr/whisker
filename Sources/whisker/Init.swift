@@ -297,9 +297,19 @@ func namedMice(_ names: [String]) -> [MouseTemplate] {
     }
 }
 
-/// `whisker init [model…]` — TOML on stdout, prose on stderr, so it can be
-/// redirected straight into a config file.
-func initConfig(names: [String]) {
+/// `whisker init [model…]` — writes the config, at the default path or one
+/// given with `--config`. `--stdout` prints it instead, for piping. An
+/// existing config is never replaced without `--force`, since a generated
+/// file would throw away whatever the user wrote there.
+func initConfig(names: [String], path: String, toStdout: Bool, force: Bool) {
+    // Checked before touching any hardware, so a refusal is instant.
+    if !toStdout, FileManager.default.fileExists(atPath: path), !force {
+        warn("\(path) already exists")
+        warn("`whisker adopt` adds a mouse without touching what you wrote; "
+             + "--force replaces the file, --stdout just prints it")
+        exit(1)
+    }
+
     let mice: [MouseTemplate]
     if names.isEmpty {
         mice = detectMice()
@@ -313,6 +323,20 @@ func initConfig(names: [String]) {
         // the file gets the sections and a note to re-run with them awake.
         mice = namedMice(names)
     }
-    print(renderConfig(mice), terminator: "")
-    warn("write it with: whisker init > \(defaultConfigPath())")
+
+    let text = renderConfig(mice)
+    guard !toStdout else {
+        print(text, terminator: "")
+        return
+    }
+    do {
+        try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
+                                                withIntermediateDirectories: true)
+        try text.write(toFile: path, atomically: true, encoding: .utf8)
+    } catch {
+        warn("could not write \(path): \(describe(error))")
+        exit(1)
+    }
+    // Bindings are commented out, so this file changes nothing until edited.
+    warn("wrote \(path) — edit it, and a running whisker picks it up within a few seconds")
 }

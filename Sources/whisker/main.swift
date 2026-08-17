@@ -516,8 +516,9 @@ usage: whisker <command> [options]
   run              apply the config: remap buttons, set dpi and wheel mode.
                    This is what the LaunchAgent runs; it reloads the config
                    a few seconds after you save it.
-  init [model…]    print a starting config for the mice attached right now,
-                   or for models you name. TOML on stdout, notes on stderr.
+  init [model…]    write a starting config for the mice attached right now,
+                   or for models you name. Refuses to replace an existing
+                   config; --stdout prints it instead of writing.
   adopt [model…]   add mice missing from an existing config, asking about
                    each one. Appends; never rewrites what you wrote.
   probe            report what each mouse supports: features, buttons, dpi,
@@ -526,12 +527,14 @@ usage: whisker <command> [options]
 
 options:
   --config <path>  config file (default \(defaultConfigPath()))
+  --stdout         init: print the config instead of writing it
+  --force          init: replace an existing config
   --yes            adopt every mouse found, without asking
   --divert-test    probe: borrow one button per mouse for 20s, then restore
   --tap            probe: report which mouse each button event comes from
 
 examples:
-  whisker init > \(defaultConfigPath())
+  whisker init
   whisker adopt "MX Master 3S"
   whisker probe
 
@@ -551,7 +554,9 @@ setvbuf(stdout, nil, _IOLBF, 0)
 let args = Array(CommandLine.arguments.dropFirst())
 let options = Options(Array(args.dropFirst()))
 switch args.first {
-case "init": initConfig(names: options.positional)
+case "init":
+    initConfig(names: options.positional, path: options.config ?? defaultConfigPath(),
+               toStdout: options.flags.contains("--stdout"), force: options.flags.contains("--force"))
 case "adopt":
     adoptConfig(names: options.positional, path: options.config ?? defaultConfigPath(),
                 assumeYes: options.flags.contains("--yes"))
