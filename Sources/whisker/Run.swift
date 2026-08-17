@@ -64,6 +64,10 @@ final class Runner {
     private var ignored: Set<String> = []
     private var watcher: ConfigWatcher?
     private var hangup: DispatchSourceSignal?
+    /// Set when a tap event arrives from a sender the map does not know: macOS
+    /// can rebuild a mouse's event service — after a sleep, say — and hand out
+    /// new registry IDs without whisker attaching or detaching anything.
+    private var remapSenders = false
 
     init(path: String, config: Config, interfaces: [HIDPPInterface]) {
         self.path = path
@@ -99,6 +103,9 @@ final class Runner {
             tap = EventTap { [weak self] sender, button in
                 guard let self else { return nil }
                 let alias = senderAliases[sender]
+                // Unknown sender: rebuild the map on the next turn of the loop
+                // rather than in this callback, which must not block.
+                if alias == nil { remapSenders = true }
                 let name = tapButtonNames[button]
                 let action = alias.flatMap { alias in
                     name.flatMap { self.config.action(bundleID: self.frontmost, alias: alias, button: $0) }
@@ -130,6 +137,10 @@ final class Runner {
                 // A mouse can also wake without announcing itself, so the
                 // frontmost app is re-read here as a cheap backstop.
                 updateFrontmost(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+            }
+            if remapSenders {
+                remapSenders = false
+                mapSenders()
             }
             for iface in interfaces {
                 iface.drain { handle($0, from: iface) }
@@ -189,6 +200,7 @@ final class Runner {
             }
             for id in senders[product] ?? [] { senderAliases[id] = alias }
         }
+        Log.debug("sender map: \(senderAliases.count) ids for \(aliasesByReceiver.count) receiver(s)")
     }
 
     private func attachNew() {
