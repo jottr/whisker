@@ -20,6 +20,10 @@ check: build
 probe *ARGS:
     swift run whisker probe {{ARGS}}
 
+# Print a config for the mice attached right now (or for models you name).
+init *ARGS:
+    swift run whisker init {{ARGS}}
+
 run *ARGS:
     swift run whisker run {{ARGS}}
 
@@ -31,7 +35,9 @@ install:
     mkdir -p "{{prefix}}/bin" "$(dirname "{{config}}")" "$HOME/Library/LaunchAgents"
     cp .build/release/whisker "{{prefix}}/bin/whisker"
     codesign --force --sign "{{identity}}" "{{prefix}}/bin/whisker"
-    [ -f "{{config}}" ] || cp whisker.example.toml "{{config}}"
+    # Seeded from the mice attached right now, so the aliases and buttons are
+    # the real ones; whisker.example.toml stays the syntax reference.
+    [ -f "{{config}}" ] || "{{prefix}}/bin/whisker" init > "{{config}}"
     sed -e 's|@LABEL@|{{label}}|' -e 's|@BIN@|{{prefix}}/bin/whisker|' -e 's|@LOG@|{{log}}|' \
         launchagent.plist.in > "{{agent}}"
     launchctl bootout "gui/$(id -u)/{{label}}" 2>/dev/null || true

@@ -36,10 +36,22 @@ just probe --divert-test   # volatile: divert one button per mouse, then restore
 just run                   # the daemon
 ```
 
-Copy [whisker.example.toml](whisker.example.toml) to
-`~/.config/whisker/whisker.toml` and edit it; `whisker run` picks up changes
-within a few seconds, no restart. Bind a button in one app and it keeps its
-ordinary behavior everywhere else.
+Generate a config for the mice you actually own:
+
+```sh
+just init                          # or: whisker init > ~/.config/whisker/whisker.toml
+just init "MX Master 3S" "G502"    # for mice that aren't plugged in
+```
+
+`init` asks each attached mouse what it supports and writes a config with the
+right aliases, its real DPI and wheel settings, and one commented-out line per
+bindable button — so nothing is guessed from a list of known models, and a
+mouse whisker has never seen describes itself correctly. Everything is
+commented out, so a fresh file changes nothing until you edit it.
+[whisker.example.toml](whisker.example.toml) is the syntax reference.
+
+`whisker run` picks up saved changes within a few seconds, no restart. Bind a
+button in one app and it keeps its ordinary behavior everywhere else.
 
 ```toml
 [mouse.mx2s]

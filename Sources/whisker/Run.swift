@@ -162,9 +162,15 @@ final class Runner {
                 let mouse = Mouse(iface: iface, index: index, alias: alias, name: name,
                                   slot: slot, features: features)
                 capture(mouse)
-                divertConfigured(mouse)
+                let diverted = divertConfigured(mouse)
                 applyState(mouse)
                 mice.append(mouse)
+                // Every attached mouse says so, including one whose buttons
+                // only exist to the tap — otherwise it looks unrecognised.
+                let coverage = diverted.isEmpty
+                    ? (mouse.features[0x1b04] == nil ? "buttons via the event tap" : "no buttons diverted")
+                    : "diverted \(diverted.joined(separator: ", "))"
+                print("\(mouse.name) → \(mouse.alias) (device \(index)): \(coverage)")
             }
         }
     }
@@ -197,14 +203,9 @@ final class Runner {
         }
     }
 
-    private func divertConfigured(_ mouse: Mouse) {
-        guard let feature = mouse.features[0x1b04] else {
-            let buttons = config.buttons(alias: mouse.alias)
-            if !buttons.isEmpty {
-                print("\(mouse.name): no 0x1b04, so its buttons go through the event tap instead")
-            }
-            return
-        }
+    @discardableResult
+    private func divertConfigured(_ mouse: Mouse) -> [String] {
+        guard let feature = mouse.features[0x1b04] else { return [] }
         let available = controls(mouse.iface, index: mouse.index, feature: feature)
         var done: [String] = []
         for button in config.buttons(alias: mouse.alias).sorted() {
@@ -224,8 +225,7 @@ final class Runner {
                 print("\(mouse.name): diverting \(button) failed: \(error)")
             }
         }
-        print("\(mouse.name) → \(mouse.alias) (device \(mouse.index)): "
-              + (done.isEmpty ? "no buttons diverted" : done.joined(separator: ", ")))
+        return done
     }
 
     private func detach(iface: HIDPPInterface, index: UInt8) {

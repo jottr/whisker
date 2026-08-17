@@ -469,6 +469,31 @@ func selftest() {
     precondition(writeAllowlist[0x8100] == [1], "onboard profiles: only setOnboardMode")
     precondition(writeAllowlist[0x00d0] == nil, "DFU is not writable")
 
+    precondition(matchString(for: "Wireless Mouse MX Master 2S") == "MX Master 2S", "match strips noise")
+    precondition(aliasString(for: "Wireless Mouse MX Master 2S") == "mxmaster", "alias without a model number")
+    precondition(aliasString(for: "G305 Lightspeed Wireless Gaming Mouse") == "g305", "a model number is enough")
+    precondition(matchString(for: "G305 Lightspeed Wireless Gaming Mouse") == "G305 Lightspeed", "match keeps it specific")
+
+    // Two of the same model must not collide into one alias.
+    let twins = uniqued([
+        MouseTemplate(name: "MX Master 2S", alias: "mxmaster", match: "MX Master 2S"),
+        MouseTemplate(name: "MX Master 2S", alias: "mxmaster", match: "MX Master 2S"),
+    ])
+    precondition(twins.map(\.alias) == ["mxmaster", "mxmaster2"], "alias collision")
+
+    // Whatever init prints has to be a config whisker can read back, with the
+    // bindings commented out so a fresh file changes nothing.
+    var sample = MouseTemplate(name: "Wireless Mouse MX Master 2S", alias: "mxmaster",
+                               match: "MX Master 2S", version: "4.5")
+    sample.buttons = ["back", "forward"]
+    sample.dpi = 1000
+    sample.smartshift = (mode: 2, threshold: 16)
+    let generated = try! parseConfig(renderConfig([sample]))
+    precondition(generated.problems.isEmpty, "generated config parses clean")
+    precondition(generated.mice["mxmaster"] == "MX Master 2S", "generated mouse section")
+    precondition(generated.buttons(alias: "mxmaster").isEmpty, "generated bindings stay commented out")
+    precondition(try! parseConfig(renderConfig([])).mice.isEmpty, "empty template is still valid TOML")
+
     print("selftest ok")
 }
 
@@ -482,6 +507,7 @@ setvbuf(stdout, nil, _IOLBF, 0)
 
 let args = Array(CommandLine.arguments.dropFirst())
 switch args.first {
+case "init": initConfig(names: Array(args.dropFirst()))
 case "probe" where args.contains("--tap"): tapProbe()
 case "probe": probe(divertTest: args.contains("--divert-test"))
 case "run":
@@ -489,6 +515,6 @@ case "run":
     run(configPath: flag < args.count ? args[flag] : defaultConfigPath())
 case "selftest": selftest()
 default:
-    print("usage: whisker run [--config <path>] | probe [--divert-test] | selftest")
+    print("usage: whisker run [--config <path>] | init [model…] | probe [--divert-test|--tap] | selftest")
     exit(2)
 }
