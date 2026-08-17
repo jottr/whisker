@@ -304,9 +304,13 @@ func namedMice(_ names: [String]) -> [MouseTemplate] {
 func initConfig(names: [String], path: String, toStdout: Bool, force: Bool) {
     // Checked before touching any hardware, so a refusal is instant.
     if !toStdout, FileManager.default.fileExists(atPath: path), !force {
-        warn("\(path) already exists")
-        warn("`whisker adopt` adds a mouse without touching what you wrote; "
-             + "--force replaces the file, --stdout just prints it")
+        warn("""
+        \(path) already exists
+
+          whisker adopt          add a mouse that is missing from it
+          whisker init --stdout  print a fresh config without writing
+          whisker init --force   replace it
+        """)
         exit(1)
     }
 
