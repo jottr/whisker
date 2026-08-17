@@ -508,6 +508,38 @@ func selftest() {
     print("selftest ok")
 }
 
+let help = """
+whisker — per-application control of Logitech mice, without G Hub or Options+
+
+usage: whisker <command> [options]
+
+  run              apply the config: remap buttons, set dpi and wheel mode.
+                   This is what the LaunchAgent runs; it reloads the config
+                   a few seconds after you save it.
+  init [model…]    print a starting config for the mice attached right now,
+                   or for models you name. TOML on stdout, notes on stderr.
+  adopt [model…]   add mice missing from an existing config, asking about
+                   each one. Appends; never rewrites what you wrote.
+  probe            report what each mouse supports: features, buttons, dpi,
+                   wheel mode. Read-only.
+  selftest         check whisker's own wire formats and config parsing.
+
+options:
+  --config <path>  config file (default \(defaultConfigPath()))
+  --yes            adopt every mouse found, without asking
+  --divert-test    probe: borrow one button per mouse for 20s, then restore
+  --tap            probe: report which mouse each button event comes from
+
+examples:
+  whisker init > \(defaultConfigPath())
+  whisker adopt "MX Master 3S"
+  whisker probe
+
+A mouse must be awake to answer — click a button first. Buttons whisker took
+over are released when it exits; if it is killed outright, power the mouse off
+and on. Editing the config is the whole interface: see the README.
+"""
+
 // MARK: - entry point
 // Last on purpose: globals in main.swift initialize in source order, so the
 // dispatch has to run after them.
@@ -528,13 +560,7 @@ case "probe": probe(divertTest: options.flags.contains("--divert-test"))
 case "run": run(configPath: options.config ?? defaultConfigPath())
 case "selftest": selftest()
 default:
-    print("""
-    usage: whisker <command>
-      run [--config <path>]        the daemon
-      init [model…]                print a config for the mice attached now
-      adopt [model…] [--yes]       add a mouse to an existing config
-      probe [--divert-test|--tap]  what the hardware supports
-      selftest
-    """)
-    exit(2)
+    print(help)
+    // Asking for help succeeded; guessing a command that does not exist did not.
+    exit(["help", "--help", "-h"].contains(args.first ?? "") ? 0 : 2)
 }
