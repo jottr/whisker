@@ -141,19 +141,24 @@ func restoreAll() {
     restoreDiverts()
 }
 
-/// Restore from a dispatch source: a POSIX signal handler may not do
-/// runloop-pumped HID I/O, and atexit never runs on SIGKILL.
+/// Signals are handled from a dispatch source: a POSIX handler may not do
+/// runloop-pumped HID I/O, and its restrictions make anything useful illegal.
+func signalSource(_ sig: Int32, handler: @escaping () -> Void) -> DispatchSourceSignal {
+    signal(sig, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+    source.setEventHandler(handler: handler)
+    source.resume()
+    return source
+}
+
+/// atexit never runs on SIGKILL, which is why divert state can outlive
+/// whisker and why a power cycle is the documented recovery.
 func restoreOnSignal() -> [DispatchSourceSignal] {
-    signal(SIGINT, SIG_IGN)
-    signal(SIGTERM, SIG_IGN)
-    return [SIGINT, SIGTERM].map { sig in
-        let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-        source.setEventHandler {
+    [SIGINT, SIGTERM].map { sig in
+        signalSource(sig) {
             restoreAll()
             print("\nrestored")
             exit(0)
         }
-        source.resume()
-        return source
     }
 }

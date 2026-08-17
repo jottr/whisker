@@ -71,8 +71,13 @@ ask (a pipe, a script) it prints the sections instead of editing anything.
 `--yes` adopts without asking; naming a model (`whisker adopt "G502"`) works
 for a mouse that isn't plugged in.
 
-`whisker run` picks up saved changes within a few seconds, no restart. Bind a
-button in one app and it keeps its ordinary behavior everywhere else.
+`whisker run` reloads the moment you save — the kernel tells it, through
+kqueue, so there is no polling loop and no restart. Symlinked configs work, so
+keeping `whisker.toml` in a dotfiles repo is fine: the watch follows the link
+to the file your edits actually land on. `just reload` forces one if you want
+to be certain, or after replacing the file wholesale.
+
+Bind a button in one app and it keeps its ordinary behavior everywhere else.
 
 ```toml
 [mouse.mx2s]

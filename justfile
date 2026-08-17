@@ -57,6 +57,10 @@ uninstall:
     rm -f "{{agent}}" "{{prefix}}/bin/whisker"
     echo "removed. if a button is dead, power the mouse off and on"
 
+# Re-read the config now (it also reloads by itself when you save).
+reload:
+    swift run whisker reload
+
 restart:
     launchctl kickstart -k "gui/$(id -u)/{{label}}"
 

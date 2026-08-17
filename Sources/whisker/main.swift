@@ -488,6 +488,18 @@ func selftest() {
     precondition(alreadyAdopted("Wireless Mouse MX Master 2S", in: existing), "matched by substring")
     precondition(!alreadyAdopted("G305 Lightspeed Wireless Gaming Mouse", in: existing), "a new mouse is new")
 
+    // A symlinked config is the normal case for anyone keeping dotfiles in a
+    // repo, and stat'ing the link instead of its target fails silently: the
+    // daemon simply never notices an edit.
+    let scratch = NSTemporaryDirectory() + "whisker-selftest-\(getpid())"
+    try! FileManager.default.createDirectory(atPath: scratch, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: scratch) }
+    let target = scratch + "/real.toml"
+    let link = scratch + "/link.toml"
+    try! "# whisker".write(toFile: target, atomically: true, encoding: .utf8)
+    try! FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: target)
+    precondition(modified(link) == modified(target), "mtime follows the symlink")
+
     let parsed = Options(["--config", "/tmp/x.toml", "G305", "--yes"])
     precondition(parsed.config == "/tmp/x.toml" && parsed.positional == ["G305"]
                  && parsed.flags == ["--yes"], "option parsing")
@@ -521,6 +533,9 @@ usage: whisker <command> [options]
                    config; --stdout prints it instead of writing.
   adopt [model…]   add mice missing from an existing config, asking about
                    each one. Appends; never rewrites what you wrote.
+  reload           tell a running whisker to re-read the config now. It
+                   already reloads on save; this is for when you want to be
+                   sure, or after replacing the file wholesale.
   probe            report what each mouse supports: features, buttons, dpi,
                    wheel mode. Read-only.
   selftest         check whisker's own wire formats and config parsing.
@@ -563,6 +578,7 @@ case "adopt":
 case "probe" where options.flags.contains("--tap"): tapProbe()
 case "probe": probe(divertTest: options.flags.contains("--divert-test"))
 case "run": run(configPath: options.config ?? defaultConfigPath())
+case "reload": reloadCommand()
 case "selftest": selftest()
 default:
     print(help)

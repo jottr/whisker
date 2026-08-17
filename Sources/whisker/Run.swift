@@ -59,6 +59,8 @@ final class Runner {
     /// Devices no alias matches. Without this, every scan re-reads the name of
     /// every mouse whisker does not manage.
     private var ignored: Set<String> = []
+    private var watcher: ConfigWatcher?
+    private var hangup: DispatchSourceSignal?
 
     init(path: String, config: Config, interfaces: [HIDPPInterface]) {
         self.path = path
@@ -71,6 +73,11 @@ final class Runner {
         // Attach before the tap exists, or the first press arrives with no
         // sender map to resolve it against and gets passed through.
         attach()
+        watcher = ConfigWatcher(path: path) { [weak self] in self?.reload() }
+        hangup = signalSource(SIGHUP) { [weak self] in
+            print("reload requested")
+            self?.reload(force: true)
+        }
         // The tap covers buttons no mouse can divert, and retypes movement
         // into drags while a synthetic button is held. Both need Accessibility.
         if AXIsProcessTrusted() {
@@ -93,7 +100,10 @@ final class Runner {
             let now = Date()
             if now >= nextScan {
                 nextScan = now.addingTimeInterval(3)
-                reloadIfChanged()
+                // The watcher does the real work; this is the backstop for an
+                // edit it could miss, and costs one stat on a tick that is
+                // already scanning for mice.
+                reload()
                 attach()
             }
             if now >= nextAppCheck {
@@ -341,8 +351,11 @@ final class Runner {
 
     // MARK: config
 
-    private func reloadIfChanged() {
-        guard let stamp = modified(path), stamp != configStamp else { return }
+    /// `force` is the reload asked for by SIGHUP, which must happen even when
+    /// the file looks untouched — the point of asking is to not care.
+    func reload(force: Bool = false) {
+        let stamp = modified(path)
+        guard force || (stamp != nil && stamp != configStamp) else { return }
         configStamp = stamp
         do {
             config = try loadConfig(path)
@@ -372,8 +385,11 @@ func nativeFallback(_ cid: UInt16) -> Action? {
     }
 }
 
+/// Resolved first: `attributesOfItem` reports on a symlink itself, so a config
+/// symlinked into a dotfiles repo would never look modified.
 func modified(_ path: String) -> Date? {
-    (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+    let resolved = (path as NSString).resolvingSymlinksInPath
+    return (try? FileManager.default.attributesOfItem(atPath: resolved))?[.modificationDate] as? Date
 }
 
 func report(_ problems: [String]) {
@@ -432,6 +448,9 @@ func run(configPath: String) -> Never {
 
     let sources = restoreOnSignal()
     defer { sources.forEach { $0.cancel() } }
+    // So `whisker reload` can find this process, however it was started.
+    writePidFile()
+    atexit { removePidFile() }
     print("whisker: \(configPath)")
     Runner(path: configPath, config: config, interfaces: interfaces).loop()
 }
