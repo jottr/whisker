@@ -486,7 +486,7 @@ func report(_ problems: [String]) {
 func offerConfig(at path: String) {
     print("no config at \(path)")
     guard isatty(FileHandle.standardInput.fileDescriptor) == 1 else {
-        print("create one with: whisker init > \(path)")
+        print("create one with: whisker setup --config \(path)")
         exit(1)
     }
     let mice = detectMice()
@@ -494,7 +494,7 @@ func offerConfig(at path: String) {
         ? "no mouse answered either — wake one and it will be included"
         : "attached: \(mice.map(\.name).joined(separator: ", "))")
     guard ask("write a starting config there?") else {
-        print("create one with: whisker init > \(path)")
+        print("create one with: whisker setup --config \(path)")
         exit(1)
     }
     do {

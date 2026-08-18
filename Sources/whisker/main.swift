@@ -544,7 +544,7 @@ func selftest() {
     precondition(parsed.config == "/tmp/x.toml" && parsed.positional == ["G305"]
                  && parsed.flags == ["--yes"], "option parsing")
 
-    // Whatever init prints has to be a config whisker can read back, with the
+    // Whatever setup prints has to be a config whisker can read back, with the
     // bindings commented out so a fresh file changes nothing.
     var sample = MouseTemplate(name: "Wireless Mouse MX Master 2S", alias: "mxmaster",
                                match: "MX Master 2S", version: "4.5")
@@ -568,11 +568,10 @@ usage: whisker <command> [options]
   run              apply the config: remap buttons, set dpi and wheel mode.
                    This is what the LaunchAgent runs; it reloads the config
                    a few seconds after you save it.
-  init [model…]    write a starting config for the mice attached right now,
-                   or for models you name. Refuses to replace an existing
-                   config; --stdout prints it instead of writing.
-  adopt [model…]   add mice missing from an existing config, asking about
-                   each one. Appends; never rewrites what you wrote.
+  setup [model…]   write a starting config for the mice attached right now,
+                   or for models you name. If a config exists, appends the
+                   mice missing from it instead, asking about each one —
+                   it never rewrites what you wrote.
   reload           tell a running whisker to re-read the config now. It
                    already reloads on save; this is for when you want to be
                    sure, or after replacing the file wholesale.
@@ -587,15 +586,15 @@ options:
   --config <path>  config file (default \(defaultConfigPath()))
   --log <level>    error, warn, info (default), debug, trace
   -v, -vv          shorthand for --log debug and --log trace
-  --stdout         init: print the config instead of writing it
-  --force          init: replace an existing config
-  --yes            adopt every mouse found, without asking
+  --stdout         setup: print a fresh config instead of writing it
+  --force          setup: replace an existing config
+  --yes            setup: add every missing mouse without asking
   --divert-test    probe: borrow one button per mouse for 20s, then restore
   --tap            probe: report which mouse each button event comes from
 
 examples:
-  whisker init
-  whisker adopt "MX Master 3S"
+  whisker setup
+  whisker setup "MX Master 3S"
   whisker probe
 
 A mouse must be awake to answer — click a button first. Buttons whisker took
@@ -620,8 +619,7 @@ Log.configure(options)
 let logFlags: Set<String> = ["--log", "-v", "-vv", "--verbose"]
 let knownFlags: [String: Set<String>] = [
     "run": Set(["--config"]).union(logFlags),
-    "init": ["--config", "--stdout", "--force"],
-    "adopt": ["--config", "--yes"],
+    "setup": ["--config", "--stdout", "--force", "--yes"],
     "probe": Set(["--divert-test", "--tap"]).union(logFlags),
     "reload": [],
     "selftest": [],
@@ -633,7 +631,7 @@ if let command = args.first, let allowed = knownFlags[command] {
         print("run `whisker help` for what it does take")
         exit(2)
     }
-    // `whisker run init` meant `whisker init`: taking arguments a command has
+    // `whisker run setup` meant `whisker setup`: taking arguments a command has
     // no use for and starting the daemon anyway is how that turns into a
     // process that looks hung.
     if ["run", "reload", "selftest"].contains(command), let extra = options.positional.first {
@@ -643,12 +641,10 @@ if let command = args.first, let allowed = knownFlags[command] {
 }
 
 switch args.first {
-case "init":
-    initConfig(names: options.positional, path: options.config ?? defaultConfigPath(),
-               toStdout: options.flags.contains("--stdout"), force: options.flags.contains("--force"))
-case "adopt":
-    adoptConfig(names: options.positional, path: options.config ?? defaultConfigPath(),
-                assumeYes: options.flags.contains("--yes"))
+case "setup":
+    setupConfig(names: options.positional, path: options.config ?? defaultConfigPath(),
+               toStdout: options.flags.contains("--stdout"), force: options.flags.contains("--force"),
+               assumeYes: options.flags.contains("--yes"))
 case "probe" where options.flags.contains("--tap"): tapProbe()
 case "probe": probe(divertTest: options.flags.contains("--divert-test"))
 case "run": run(configPath: options.config ?? defaultConfigPath())

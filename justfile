@@ -24,13 +24,10 @@ check: build
 probe *ARGS:
     swift run whisker probe {{ARGS}}
 
-# Print a config for the mice attached right now (or for models you name).
-init *ARGS:
-    swift run whisker init {{ARGS}}
-
-# Add a mouse to an existing config, asking about each one found.
-adopt *ARGS:
-    swift run whisker adopt {{ARGS}}
+# Write a config for the mice attached right now (or for models you name);
+# if one exists, offer the mice missing from it instead.
+setup *ARGS:
+    swift run whisker setup {{ARGS}}
 
 # Run the built binary directly, not through `swift run`: the wrapper leaves
 # whisker outside the terminal's process group, where ctrl-c never reaches it.
@@ -51,7 +48,7 @@ install:
     codesign --force --sign "{{identity}}" "{{prefix}}/bin/whisker"
     # Seeded from the mice attached right now, so the aliases and buttons are
     # the real ones; whisker.example.toml stays the syntax reference.
-    [ -f "{{config}}" ] || "{{prefix}}/bin/whisker" init --config "{{config}}"
+    [ -f "{{config}}" ] || "{{prefix}}/bin/whisker" setup --config "{{config}}"
     sed -e 's|@LABEL@|{{label}}|' -e 's|@BIN@|{{prefix}}/bin/whisker|' -e 's|@LOG@|{{log}}|' \
         -e 's|@LOG_LEVEL@|{{level}}|' launchagent.plist.in > "{{agent}}"
     launchctl bootout "gui/$(id -u)/{{label}}" 2>/dev/null || true

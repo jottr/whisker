@@ -39,26 +39,24 @@ just run                   # the daemon
 Generate a config for the mice you actually own:
 
 ```sh
-just init                          # writes ~/.config/whisker/whisker.toml
-just init "MX Master 3S" "G502"    # for mice that aren't plugged in
-just init --stdout                 # print it instead, to pipe or inspect
+just setup                          # writes ~/.config/whisker/whisker.toml
+just setup "MX Master 3S" "G502"    # for mice that aren't plugged in
+just setup --stdout                 # print it instead, to pipe or inspect
 ```
 
-It refuses to replace a config you already have — use `just adopt` to add a
-mouse, or `--force` if you really want to start over.
-
-`init` asks each attached mouse what it supports and writes a config with the
+`setup` asks each attached mouse what it supports and writes a config with the
 right aliases, its real DPI and wheel settings, and one commented-out line per
 bindable button — so nothing is guessed from a list of known models, and a
 mouse whisker has never seen describes itself correctly. Everything is
 commented out, so a fresh file changes nothing until you edit it.
 [whisker.example.toml](whisker.example.toml) is the syntax reference.
 
-Got a new mouse? `just adopt` finds the ones missing from your config, shows
-what each supports, and asks before adding it:
+Got a new mouse? Run `just setup` again: with a config already in place it
+finds the mice missing from it, shows what each supports, and asks before
+adding it:
 
 ```
-$ whisker adopt
+$ whisker setup
 found MX Master 3S — buttons: back, forward, gesture, middle, dpi 1000, wheel ratcheting
 adopt it as [mouse.mxmaster]? [y/N] y
 adopted MX Master 3S into ~/.config/whisker/whisker.toml
@@ -68,8 +66,8 @@ It appends and never rewrites, so your comments and ordering survive — the one
 rule the config tooling holds to. A mouse already covered by a `match` line is
 skipped, aliases never collide with ones you're using, and with no terminal to
 ask (a pipe, a script) it prints the sections instead of editing anything.
-`--yes` adopts without asking; naming a model (`whisker adopt "G502"`) works
-for a mouse that isn't plugged in.
+`--yes` adds without asking, `--force` starts the file over, and naming a
+model (`whisker setup "G502"`) works for a mouse that isn't plugged in.
 
 ## Watching it work
 
@@ -151,7 +149,7 @@ just restart      # after changing the binary or the grant
 just uninstall    # stop and remove; leaves your config alone
 ```
 
-`install` runs `whisker init` for you if you have no config yet, and generates
+`install` runs `whisker setup` for you if you have no config yet, and generates
 the agent from
 [launchagent.plist.in](launchagent.plist.in). launchd restarts whisker if it
 dies, no faster than every 10 seconds — which is also what happens when no
