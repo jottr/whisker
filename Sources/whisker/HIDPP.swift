@@ -81,6 +81,11 @@ final class HIDPPInterface {
     /// phase 2 can drop the heuristic in the input callback.
     private(set) var reportIDInBuffer: Bool?
     private var inbox: [[UInt8]] = []
+    /// Reports that arrived while a request was waiting for its own answer:
+    /// button events and 0x41 connection notices, which used to be thrown away
+    /// — a press during a scan vanished, and a mouse that woke mid-scan kept
+    /// its buttons undiverted until the next reconnect.
+    private var deferred: [[UInt8]] = []
     private let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
 
     init?(_ device: IOHIDDevice) {
@@ -112,11 +117,14 @@ final class HIDPPInterface {
     }
 
     // ponytail: synchronous request/response — one in flight, runloop-pumped.
-    // Phase 2+ needs a real queue so the notification stream isn't dropped.
+    // Notifications that land meanwhile are parked rather than dropped; a real
+    // queue only matters if two requests ever need to overlap.
     func request(index: UInt8, feature: UInt8, function: UInt8, params: [UInt8] = [],
                  forceLong: Bool = false, timeout: TimeInterval = 0.4) throws -> [UInt8] {
         let out = HIDPP.encode(index: index, feature: feature, function: function,
                                params: params, forceLong: forceLong)
+        // Anything already queued belongs to the dispatcher, not to this reply.
+        park(inbox)
         inbox.removeAll()
         let rc = out.withUnsafeBufferPointer {
             IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(out[0]), $0.baseAddress!, $0.count)
@@ -133,16 +141,25 @@ final class HIDPPInterface {
                 if let payload = try HIDPP.match(report, index: index, feature: feature, function: function) {
                     return payload
                 }
+                park([report])
             }
             CFRunLoopRunInMode(.defaultMode, 0.02, true)
         } while Date() < deadline
         throw HIDPP.Timeout()
     }
 
-    /// Hand every buffered report to `sink`. Pump the runloop separately —
-    /// one runloop feeds every open interface.
+    /// Hand every buffered report to `sink`, oldest first. Pump the runloop
+    /// separately — one runloop feeds every open interface.
     func drain(_ sink: ([UInt8]) -> Void) {
+        while !deferred.isEmpty { sink(deferred.removeFirst()) }
         while !inbox.isEmpty { sink(inbox.removeFirst()) }
+    }
+
+    /// Keep a report for the dispatcher. Commands that never drain (probe,
+    /// setup) would otherwise grow this for as long as they run.
+    private func park(_ reports: [[UInt8]]) {
+        deferred += reports
+        if deferred.count > 64 { deferred.removeFirst(deferred.count - 64) }
     }
 
     /// Feature index for a feature ID, or nil if the device does not have it.
