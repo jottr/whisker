@@ -15,6 +15,8 @@ struct MouseTemplate {
     /// No 0x1b04: buttons exist only as CGEvents, so the tap handles them.
     var needsTap = false
     var dpi: UInt16?
+    /// What the sensor says it accepts, for the comment next to `dpi`.
+    var dpiSteps: DPISteps?
     var smartshift: (mode: UInt8, threshold: UInt8)?
     /// Set when the user named a mouse that is not attached.
     var unseen = false
@@ -79,6 +81,7 @@ func detectMice() -> [MouseTemplate] {
             }
             if let feature = try? iface.featureIndex(0x2201, index: index) {
                 mouse.dpi = readDPI(iface, index: index, feature: feature)
+                mouse.dpiSteps = readDPISteps(iface, index: index, feature: feature)
             }
             if let feature = try? iface.featureIndex(0x2110, index: index) {
                 mouse.smartshift = readSmartShift(iface, index: index, feature: feature)
@@ -166,7 +169,10 @@ func section(for mouse: MouseTemplate) -> String {
         out += "# dpi = 1600            # if it has adjustable dpi\n"
             + "# smartshift = \"on\"     # if it has a ratcheting wheel; \"off\" frees it\n"
     } else {
-        if let dpi = mouse.dpi { out += "# dpi = \(dpi)\n" }
+        if let dpi = mouse.dpi {
+            let accepts = mouse.dpiSteps.map { "   # accepts \($0.summary)" } ?? ""
+            out += "# dpi = \(dpi)\(accepts)\n"
+        }
         if let smartshift = mouse.smartshift {
             let free = smartshift.mode == 1
             out += "# smartshift = \"\(free ? "off" : "on")\"   # \(free ? "free-spinning" : "ratcheting") "

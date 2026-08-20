@@ -162,3 +162,71 @@ func restoreOnSignal() -> [DispatchSourceSignal] {
         }
     }
 }
+
+// MARK: - dpi steps
+
+/// What 0x2201 getSensorDpiList says a sensor accepts: single values, ranges,
+/// or both. A word with 0xe000 set is not a DPI — it is the step of the range
+/// between its neighbours, so [200, 0xe032, 4000] means 200 to 4000 by 50.
+struct DPISteps: Equatable {
+    var values: [UInt16] = []
+    var ranges: [Range] = []
+
+    struct Range: Equatable {
+        let min: UInt16
+        let step: UInt16
+        let max: UInt16
+    }
+
+    var isEmpty: Bool { values.isEmpty && ranges.isEmpty }
+
+    func contains(_ dpi: UInt16) -> Bool {
+        if values.contains(dpi) { return true }
+        return ranges.contains { range in
+            range.step > 0 && dpi >= range.min && dpi <= range.max
+                && (dpi - range.min) % range.step == 0
+        }
+    }
+
+    /// Short enough to sit in a config comment.
+    var summary: String {
+        (ranges.map { "\($0.min)-\($0.max) by \($0.step)" } + values.map(String.init))
+            .joined(separator: ", ")
+    }
+}
+
+/// The payload of getSensorDpiList: sensor index, then 16-bit words until a
+/// zero. A step marker applies to the value before and after it.
+func parseDPIList(_ payload: [UInt8]) -> DPISteps {
+    let words = stride(from: 1, to: payload.count - 1, by: 2)
+        .map { UInt16(payload[$0]) << 8 | UInt16(payload[$0 + 1]) }
+        .prefix { $0 != 0 }
+    var steps = DPISteps()
+    var index = words.startIndex
+    while index < words.endIndex {
+        let word = words[index]
+        // A marker needs a value on each side; a truncated list drops it.
+        if word & 0xe000 == 0xe000 {
+            if let start = steps.values.popLast(), index + 1 < words.endIndex {
+                steps.ranges.append(.init(min: start, step: word & 0x1fff, max: words[index + 1]))
+                index += 2
+                continue
+            }
+            index += 1
+            continue
+        }
+        steps.values.append(word)
+        index += 1
+    }
+    return steps
+}
+
+/// 0x2201 getSensorDpiList for sensor 0. Read-only.
+// ponytail: sensor 0 only, like every other 0x2201 call here; mice with more
+// than one sensor need a sensor index in the config first.
+func readDPISteps(_ iface: HIDPPInterface, index: UInt8, feature: UInt8) -> DPISteps? {
+    guard let payload = try? iface.request(index: index, feature: feature, function: 1, params: [0])
+    else { return nil }
+    let steps = parseDPIList(payload)
+    return steps.isEmpty ? nil : steps
+}

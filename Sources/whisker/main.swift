@@ -230,13 +230,8 @@ func printDPI(_ iface: HIDPPInterface, index: UInt8, feature: UInt8) {
     let value = UInt16(current[1]) << 8 | UInt16(current[2])
     let fallback = UInt16(current[3]) << 8 | UInt16(current[4])
     var line = "    dpi: \(value) (default \(fallback))"
-    if let list = try? iface.request(index: index, feature: feature, function: 1, params: [0]) {
-        // Words are DPI values; a word with 0xe000 set is a step marker for the
-        // preceding range. Phase 3 decodes it — here it just gets recorded.
-        let words = stride(from: 1, to: list.count - 1, by: 2)
-            .map { UInt16(list[$0]) << 8 | UInt16(list[$0 + 1]) }
-            .prefix { $0 != 0 }
-        line += " — list \(words.map { "0x\(hex($0))" }.joined(separator: " "))"
+    if let steps = readDPISteps(iface, index: index, feature: feature) {
+        line += " — accepts \(steps.summary)"
     }
     print(line)
 }
@@ -446,6 +441,17 @@ func selftest() {
 
     precondition(divertParams(cid: 0x0053, on: true) == [0x00, 0x53, 0x03, 0, 0, 0], "divert on")
     precondition(divertParams(cid: 0x0053, on: false) == [0x00, 0x53, 0x02, 0, 0, 0], "divert off")
+
+    // [200, step 50, 4000] then two single values, zero-terminated.
+    let list: [UInt8] = [0x00, 0x00, 0xc8, 0xe0, 0x32, 0x0f, 0xa0, 0x1f, 0x40, 0x32, 0x00, 0x00, 0x00]
+    let steps = parseDPIList(list)
+    precondition(steps.ranges == [.init(min: 200, step: 50, max: 4000)], "dpi range")
+    precondition(steps.values == [8000, 12800], "dpi single values")
+    precondition(steps.contains(200) && steps.contains(1000) && steps.contains(4000), "dpi in range")
+    precondition(!steps.contains(1010) && !steps.contains(4050), "dpi off-step and past the end")
+    precondition(steps.contains(12800) && !steps.contains(12801), "dpi single value")
+    precondition(steps.summary == "200-4000 by 50, 8000, 12800", "dpi summary")
+    precondition(parseDPIList([0x00, 0x00, 0x00]).isEmpty, "empty dpi list")
 
     let control = Control(cid: 0x53, taskID: 0x34, flags: 0x33)
     precondition(control.reprogrammable && control.divertable && !control.persistable, "control flags")
