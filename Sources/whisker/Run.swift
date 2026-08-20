@@ -189,8 +189,34 @@ final class Runner {
 
     private func attach() {
         let before = mice.count
+        dropUnreachable()
         attachNew()
         if mice.count != before { mapSenders() }
+    }
+
+    /// A mouse that slept wakes up with its buttons no longer diverted and its
+    /// dpi and wheel back to their own defaults. The wake notice that would say
+    /// so is not something to rely on — it is one report on a bus whisker does
+    /// not own — so the mice already held get pinged, and one that does not
+    /// answer is dropped for `attachNew` to set up again from scratch.
+    private func dropUnreachable() {
+        for mouse in mice where !reachable(mouse) {
+            Log.info("\(mouse.name): stopped answering — re-diverting it when it is back")
+            detach(iface: mouse.iface, index: mouse.index)
+            // It is asleep, not gone for good: look again soon rather than at
+            // the backed-off interval, so waking it does not mean waiting.
+            scanInterval = 3
+            nextScan = .distantPast
+        }
+    }
+
+    /// Twice, because one lost round trip on a busy bus is not a sleeping mouse
+    /// — and dropping a live one costs it its diversion until the next scan.
+    private func reachable(_ mouse: Mouse) -> Bool {
+        for _ in 1...2 {
+            if case .device = ping(mouse.iface, mouse.index) { return true }
+        }
+        return false
     }
 
     /// Which mouse a tap event came from. The sender field identifies the
