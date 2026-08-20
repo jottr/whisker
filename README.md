@@ -21,6 +21,17 @@ need both. Whisker replaces the subset that matters:
 - Per-app DPI (G305) and scroll ratchet threshold or freewheel
   (MX Master 2S).
 
+## Getting it
+
+```sh
+git clone https://github.com/jottr/whisker
+cd whisker
+```
+
+Needs macOS 13 or later, Swift 6 (Xcode command line tools) and
+[just](https://github.com/casey/just). Everything below runs from the clone;
+[Running it at login](#running-it-at-login) puts it on your PATH.
+
 ## Status
 
 Per-app button remapping and per-app DPI / scroll-wheel mode both work. Buttons
