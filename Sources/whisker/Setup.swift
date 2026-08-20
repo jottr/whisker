@@ -132,17 +132,26 @@ func renderConfig(_ mice: [MouseTemplate]) -> String {
 
     for mouse in uniqued(mice) { out += section(for: mouse) }
 
-    let alias = uniqued(mice)[0].alias
-    out += """
-    # Per-app overrides use the same keys. Find a bundle identifier with:
+    return out + appExample(alias: uniqued(mice)[0].alias)
+}
+
+/// The per-app section, commented out. Everything above it applies everywhere,
+/// so without this the file gives no hint that per-app is the point of whisker.
+func appExample(alias: String) -> String {
+    """
+    # Per-app overrides use the same keys as [defaults.\(alias)] above, and win
+    # over it key by key — what an app section leaves out keeps the default. A
+    # button bound only here is still its ordinary self in every other app.
+    #
+    # Find a bundle identifier with:
     #   osascript -e 'id of app "Safari"'
     #
     # [app."com.apple.Safari".\(alias)]
+    # smartshift = "off"                     # free-spinning wheel for long pages
     # back = { key = "[", mods = ["cmd"] }
     # forward = { key = "]", mods = ["cmd"] }
 
     """
-    return out
 }
 
 /// One mouse's two sections, shared by both setup paths so they cannot drift.
@@ -276,7 +285,10 @@ func adoptConfig(names: [String], path: String, assumeYes: Bool) {
         warn("adopted nothing")
         return
     }
-    let sections = chosen.map(section(for:)).joined()
+    // A config written before whisker emitted the example, or one it was
+    // trimmed out of, gets it now — appending it is what the fresh path does.
+    var sections = chosen.map(section(for:)).joined()
+    if config.apps.isEmpty { sections += appExample(alias: chosen[0].alias) }
     let adopted = chosen.map(\.name).joined(separator: ", ")
 
     guard let handle = FileHandle(forWritingAtPath: path) else {
