@@ -303,7 +303,8 @@ private func parseProfile(_ table: TOMLTable?, at path: String, into config: ino
             case "on", "ratchet", "click": profile.state.smartshift = .ratchet(0)
             case .some:
                 config.problems.append("\(path).smartshift: expected \"on\", \"off\", or a "
-                                       + "flick threshold of 1-255")
+                                       + "flick threshold of 1-255 — the button under the "
+                                       + "wheel binds as smartshift-button")
             case nil:
                 if let threshold = value.int, (1...255).contains(threshold) {
                     profile.state.smartshift = .ratchet(UInt8(threshold))

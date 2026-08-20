@@ -16,7 +16,9 @@ let featureNames: [UInt16: String] = [
 
 let controlNames: [UInt16: String] = [
     0x50: "left", 0x51: "right", 0x52: "middle", 0x53: "back", 0x56: "forward",
-    0xc3: "gesture", 0xc4: "smartshift",
+    // The button under the wheel is not called "smartshift": that name is the
+    // wheel setting, and one profile table cannot hold both.
+    0xc3: "gesture", 0xc4: "smartshift-button",
 ]
 
 /// Features whisker needs; the probe exists to confirm they are there.
