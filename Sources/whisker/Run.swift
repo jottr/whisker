@@ -91,7 +91,11 @@ final class Runner {
         }
         // The tap covers buttons no mouse can divert, and retypes movement
         // into drags while a synthetic button is held. Both need Accessibility.
-        if !AXIsProcessTrusted() {
+        // Prompting also puts whisker in the Accessibility list (switched off),
+        // which beats making the user drag a binary out of a hidden directory.
+        let trusted = AXIsProcessTrustedWithOptions(
+            [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+        if !trusted {
             // Without this there is no tap, so buttons that cannot be diverted
             // do nothing and never even appear in the log — which looks like
             // whisker not seeing the mouse at all.
@@ -103,7 +107,7 @@ final class Runner {
             // new one unless it is signed with a stable identity.
             Log.error("a rebuild invalidates the grant unless WHISKER_SIGN_IDENTITY is set — see the README")
         }
-        if AXIsProcessTrusted() {
+        if trusted {
             tap = EventTap { [weak self] sender, button in
                 guard let self else { return nil }
                 let alias = senderAliases[sender]

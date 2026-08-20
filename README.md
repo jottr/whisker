@@ -155,22 +155,25 @@ the agent from
 dies, no faster than every 10 seconds — which is also what happens when no
 receiver is plugged in, since whisker exits rather than idling.
 
-Then grant Accessibility to `~/.local/bin/whisker` (System Settings > Privacy
-& Security > Accessibility) and `just restart`.
+On first start whisker asks for Accessibility, which also puts it in System
+Settings > Privacy & Security > Accessibility with its switch off. Turn the
+switch on and `just restart`. macOS asks once per signature: if you missed the
+dialog, add `~/.local/bin/whisker` there yourself with `+` (⌘⇧G to type the
+path, since `.local` is hidden).
 
 ### Keeping the grant across rebuilds
 
 Accessibility is granted to a code signature. The default ad-hoc signature
 changes on every build, so macOS treats each install as a new app and you grant
-it again. To avoid that, make a self-signed code-signing certificate once —
-Keychain Access > Certificate Assistant > Create a Certificate, type "Code
-Signing", name it `whisker` — and then:
+it again. To avoid that, make a self-signed code-signing certificate once:
 
 ```sh
-WHISKER_SIGN_IDENTITY=whisker just install
+just cert         # asks for your login password, to trust the certificate
+just install
 ```
 
-Rebuilds keep the grant from then on.
+`install` signs with that certificate whenever it exists, and rebuilds keep the
+grant from then on. `WHISKER_SIGN_IDENTITY=<name>` overrides which one it uses.
 
 See
 [docs/plans/2026-08-14-whisker-design.md](docs/plans/2026-08-14-whisker-design.md)
