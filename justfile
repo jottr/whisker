@@ -4,8 +4,9 @@ agent := env_var("HOME") / "Library/LaunchAgents" / label + ".plist"
 log := env_var("HOME") / "Library/Logs/whisker.log"
 config := env_var_or_default("XDG_CONFIG_HOME", env_var("HOME") / ".config") / "whisker/whisker.toml"
 # A stable signing identity keeps the Accessibility grant across rebuilds;
-# ad-hoc (the default) means granting it again after every install. See README.
-identity := env_var_or_default("WHISKER_SIGN_IDENTITY", "-")
+# ad-hoc ("-", the fallback) means granting it again after every install.
+# `just cert` makes the "whisker" identity this picks up. See README.
+identity := env_var_or_default("WHISKER_SIGN_IDENTITY", `security find-identity -v -p codesigning | grep -q '"whisker"' && echo whisker || echo -`)
 level := env_var_or_default("WHISKER_LOG", "info")
 
 default:
@@ -16,6 +17,38 @@ build:
     # Signing the dev binary too: an Accessibility grant follows the code
     # signature, so with a stable WHISKER_SIGN_IDENTITY it survives rebuilds.
     codesign --force --sign "{{identity}}" .build/debug/whisker
+
+# Make the signing identity once, so the Accessibility grant survives rebuilds.
+cert:
+    #!/usr/bin/env bash
+    # Trusting the certificate is a keychain change, so macOS asks for your
+    # login password partway through.
+    set -euo pipefail
+    keychain="$HOME/Library/Keychains/login.keychain-db"
+    if security find-identity -v -p codesigning | grep -q '"whisker"'; then
+        echo "identity 'whisker' is already there"
+        exit 0
+    fi
+    dir=$(mktemp -d)
+    trap 'rm -rf "$dir"' EXIT
+    # /usr/bin/openssl, not whatever is on PATH: LibreSSL still writes PKCS#12
+    # with the ciphers Security.framework can import. OpenSSL 3 defaults cannot.
+    /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=whisker" \
+        -addext "basicConstraints=critical,CA:false" \
+        -addext "keyUsage=critical,digitalSignature" \
+        -addext "extendedKeyUsage=critical,codeSigning" \
+        -keyout "$dir/key.pem" -out "$dir/cert.pem"
+    # A throwaway password, not an empty one: `security import` rejects the MAC
+    # on empty-password PKCS#12. The bundle is deleted on exit either way.
+    pw=$(/usr/bin/openssl rand -hex 16)
+    /usr/bin/openssl pkcs12 -export -inkey "$dir/key.pem" -in "$dir/cert.pem" \
+        -name whisker -out "$dir/whisker.p12" -passout "pass:$pw"
+    security import "$dir/whisker.p12" -k "$keychain" -P "$pw" -T /usr/bin/codesign
+    # Your trust store, not the system one, so this needs no sudo. Adding the
+    # cert again may say it exists; the identity check below is the real test.
+    security add-trusted-cert -r trustRoot -p codeSign -k "$keychain" "$dir/cert.pem" || true
+    security find-identity -v -p codesigning | grep -q '"whisker"'
+    echo "created identity 'whisker'; now run: just install"
 
 check: build
     swift run whisker selftest

@@ -143,6 +143,7 @@ powered off and on; every other exit path restores them.
 ## Running it at login
 
 ```sh
+just cert         # once, so the Accessibility grant survives rebuilds — see below
 just install      # build, sign, copy to ~/.local/bin, load the LaunchAgent
 just logs         # follow ~/Library/Logs/whisker.log
 just restart      # after changing the binary or the grant
