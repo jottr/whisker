@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 jottr
+
 import Foundation
 
 /// Daemon logging. Command output — a probe report, generated TOML, a prompt —

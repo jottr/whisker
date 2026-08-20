@@ -216,3 +216,8 @@ support is discovered at runtime (`whisker probe`).
   ratchet state. Only a SIGKILL can skip that — and then powering the mouse
   off and on restores it, because everything whisker sets is volatile.
 - The config file is the interface. Any future GUI just edits the TOML.
+
+## License
+
+Copyright (C) 2026 jottr. [GPL-3.0-or-later](LICENSE.md) — whisker comes with
+no warranty, and anything you build on it stays free too.

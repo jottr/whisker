@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 jottr
+
 import Foundation
 
 /// Words in a device name that say nothing about which mouse it is.
