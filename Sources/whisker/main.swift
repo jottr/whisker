@@ -202,7 +202,11 @@ func deviceName(_ iface: HIDPPInterface, _ index: UInt8) -> String? {
         else { break }
         bytes += chunk
     }
-    return String(decoding: bytes.prefix(Int(count)), as: UTF8.self)
+    let name = String(decoding: bytes.prefix(Int(count)), as: UTF8.self)
+    // Control characters mean the chunks did not all come from this request —
+    // and this name is about to be written into someone's config as a `match`.
+    guard !name.unicodeScalars.contains(where: { $0.value < 0x20 }) else { return nil }
+    return name
 }
 
 /// 0x8100 getOnboardMode. A G305 in onboard mode typically ignores 0x1b04 divert.
@@ -408,16 +412,20 @@ func tapProbe() {
 // MARK: - selftest
 
 func selftest() {
+    // The low nibble is this process's software ID, so it differs per run.
+    let fn1 = 1 << 4 | HIDPP.softwareID
     let shortReq = HIDPP.encode(index: 1, feature: 0x00, function: 1, params: [0, 0, 0xaa])
-    precondition(shortReq == [0x10, 0x01, 0x00, 0x1f, 0x00, 0x00, 0xaa], "short request layout")
+    precondition(shortReq == [0x10, 0x01, 0x00, fn1, 0x00, 0x00, 0xaa], "short request layout")
+    precondition((1...15).contains(HIDPP.softwareID), "software ID is a nonzero nibble")
 
     let longReq = HIDPP.encode(index: 2, feature: 0x07, function: 3, params: [1, 2, 3, 4])
-    precondition(longReq.count == 20 && longReq[0] == 0x11 && longReq[3] == 0x3f, "long request layout")
+    precondition(longReq.count == 20 && longReq[0] == 0x11 && longReq[3] == 3 << 4 | HIDPP.softwareID,
+                 "long request layout")
 
     let forced = HIDPP.encode(index: 1, feature: 0x05, function: 1, params: [0], forceLong: true)
     precondition(forced.count == 20 && forced[0] == 0x11 && forced[4] == 0, "forceLong")
 
-    let reply: [UInt8] = [0x10, 0x01, 0x00, 0x1f, 0x04, 0x02, 0xaa]
+    let reply: [UInt8] = [0x10, 0x01, 0x00, fn1, 0x04, 0x02, 0xaa]
     precondition(try! HIDPP.match(reply, index: 1, feature: 0x00, function: 1) == [0x04, 0x02, 0xaa], "payload")
     precondition(try! HIDPP.match(reply, index: 2, feature: 0x00, function: 1) == nil, "other device index")
     precondition(try! HIDPP.match(reply, index: 1, feature: 0x05, function: 1) == nil, "other feature")
@@ -425,7 +433,7 @@ func selftest() {
     // Same framing, different code namespaces: 0x08 is "busy" in 2.0 and
     // "unknown device" in 1.0 — the answer an unpaired index gives.
     for (marker, expected) in [(UInt8(0xff), "2.0"), (UInt8(0x8f), "1.0")] {
-        let err: [UInt8] = [0x10, 0x01, marker, 0x00, 0x1f, 0x08, 0x00]
+        let err: [UInt8] = [0x10, 0x01, marker, 0x00, fn1, 0x08, 0x00]
         do {
             _ = try HIDPP.match(err, index: 1, feature: 0x00, function: 1)
             fatalError("error report 0x\(hex(marker)) should throw")

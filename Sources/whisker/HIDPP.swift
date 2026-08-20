@@ -8,9 +8,13 @@ enum HIDPP {
     static let short: UInt8 = 0x10
     static let long: UInt8 = 0x11
     /// Tags our requests. Opens are non-seizing, so a running G Hub / Options+
+    /// — or a second whisker, which `whisker setup` next to the daemon is —
     /// talks to the same interface and we see its replies too; a distinct
-    /// software ID keeps them out of our matching.
-    static let softwareID: UInt8 = 0x0f
+    /// software ID keeps them out of our matching. Two whiskers sharing one
+    /// constant is how a device name came back with its chunks interleaved.
+    // ponytail: pid-derived, so two processes still collide 1 time in 15;
+    // a claimed-id handshake between whiskers if that ever shows up.
+    static let softwareID: UInt8 = UInt8(getpid() % 15) + 1
     static let root: UInt8 = 0x00
 
     struct DeviceError: Error, CustomStringConvertible {
