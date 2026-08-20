@@ -85,6 +85,13 @@ install:
     sed -e 's|@LABEL@|{{label}}|' -e 's|@BIN@|{{prefix}}/bin/whisker|' -e 's|@LOG@|{{log}}|' \
         -e 's|@LOG_LEVEL@|{{level}}|' launchagent.plist.in > "{{agent}}"
     launchctl bootout "gui/$(id -u)/{{label}}" 2>/dev/null || true
+    # bootout returns before launchd has finished tearing the old job down, and
+    # bootstrapping into that window fails with "Input/output error" — which is
+    # why the first install after a change used to need running twice.
+    for _ in $(seq 25); do
+        launchctl print "gui/$(id -u)/{{label}}" >/dev/null 2>&1 || break
+        sleep 0.2
+    done
     launchctl bootstrap "gui/$(id -u)" "{{agent}}"
     echo "installed {{prefix}}/bin/whisker; config {{config}}"
     echo "grant Accessibility to {{prefix}}/bin/whisker, then run: just restart"
