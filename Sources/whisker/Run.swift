@@ -449,7 +449,9 @@ final class Runner {
     }
 
     private func press(_ mouse: Mouse, _ cid: UInt16) {
-        guard let button = controlNames[cid] else { return }
+        // configName, not controlNames: a control whisker has no word for is
+        // bound as cid-00d7, and looking it up by word would drop the press.
+        let button = configName(for: cid)
         let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let bound = config.action(bundleID: bundleID, alias: mouse.alias, button: button)
         let action = bound ?? nativeFallback(cid)
