@@ -576,6 +576,65 @@ func selftest() {
     print("selftest ok")
 }
 
+/// Say what is wrong with the config without starting a daemon or touching a
+/// mouse — the running whisker only complains to its log, where an edit that
+/// broke the file is easy to miss.
+func checkConfig(path: String) -> Never {
+    let text: String
+    let config: Config
+    do {
+        text = try String(contentsOfFile: path, encoding: .utf8)
+    } catch {
+        print("\(path): \(describe(error))")
+        exit(1)
+    }
+    do {
+        config = try parseConfig(text)
+    } catch {
+        print("\(path): \(describe(error))")
+        if let excerpt = excerpt(error, in: text) { print(excerpt) }
+        exit(1)
+    }
+    let problems = config.problems + dpiProblems(config)
+    for problem in problems { print("\(path): \(problem)") }
+    guard problems.isEmpty else { exit(1) }
+    print("\(path): ok — mice: \(config.mice.keys.sorted().joined(separator: ", ")), "
+          + "app overrides: \(config.apps.count)")
+    exit(0)
+}
+
+/// Which dpi values the sensor accepts is the device's answer, not something
+/// the file can be read for — so ask whatever is attached, and say nothing
+/// about mice that are not.
+func dpiProblems(_ config: Config) -> [String] {
+    var wanted: [(alias: String, dpi: UInt16, path: String)] = []
+    for (alias, profile) in config.defaults {
+        if let dpi = profile.state.dpi { wanted.append((alias, dpi, "defaults.\(alias)")) }
+    }
+    for (bundleID, aliases) in config.apps {
+        for (alias, profile) in aliases {
+            if let dpi = profile.state.dpi { wanted.append((alias, dpi, "app.\"\(bundleID)\".\(alias)")) }
+        }
+    }
+    guard !wanted.isEmpty else { return [] }
+
+    let attached = detectMice()
+    var problems: [String] = []
+    for entry in wanted.sorted(by: { $0.path < $1.path }) {
+        guard let match = config.mice[entry.alias] else { continue }
+        guard let mouse = attached.first(where: { $0.name.contains(match) }) else {
+            warn("\(entry.path).dpi: \(entry.dpi) not verified — no attached mouse matches \"\(match)\"")
+            continue
+        }
+        guard let steps = mouse.dpiSteps else { continue }
+        if !steps.contains(entry.dpi) {
+            problems.append("\(entry.path).dpi: \(mouse.name) does not accept \(entry.dpi) — "
+                            + "it accepts \(steps.summary)")
+        }
+    }
+    return problems
+}
+
 let help = """
 whisker — per-application control of Logitech mice, without G Hub or Options+
 
@@ -591,6 +650,9 @@ usage: whisker <command> [options]
   reload           tell a running whisker to re-read the config now. It
                    already reloads on save; this is for when you want to be
                    sure, or after replacing the file wholesale.
+  check            parse the config and report what is wrong with it, and
+                   ask any attached mouse whether the dpi it is given is one
+                   the sensor accepts. Exits non-zero if anything is wrong.
   probe            report what each mouse supports: features, buttons, dpi,
                    wheel mode. Read-only.
   selftest         check whisker's own wire formats and config parsing.
@@ -637,6 +699,7 @@ let knownFlags: [String: Set<String>] = [
     "run": Set(["--config"]).union(logFlags),
     "setup": ["--config", "--stdout", "--force", "--yes"],
     "probe": Set(["--divert-test", "--tap"]).union(logFlags),
+    "check": ["--config"],
     "reload": [],
     "selftest": [],
 ]
@@ -650,7 +713,7 @@ if let command = args.first, let allowed = knownFlags[command] {
     // `whisker run setup` meant `whisker setup`: taking arguments a command has
     // no use for and starting the daemon anyway is how that turns into a
     // process that looks hung.
-    if ["run", "reload", "selftest"].contains(command), let extra = options.positional.first {
+    if ["run", "reload", "selftest", "check"].contains(command), let extra = options.positional.first {
         print("\(command) takes no arguments — did you mean `whisker \(extra)`?")
         exit(2)
     }
@@ -664,6 +727,7 @@ case "setup":
 case "probe" where options.flags.contains("--tap"): tapProbe()
 case "probe": probe(divertTest: options.flags.contains("--divert-test"))
 case "run": run(configPath: options.config ?? defaultConfigPath())
+case "check": checkConfig(path: options.config ?? defaultConfigPath())
 case "reload": reloadCommand()
 case "selftest": selftest()
 default:

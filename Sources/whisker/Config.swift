@@ -261,6 +261,19 @@ func describe(_ error: Error) -> String {
     return error.localizedDescription
 }
 
+/// The offending line with a caret under it. A line and column number are only
+/// useful with the line in front of you, and a config is usually one typo away
+/// from correct.
+func excerpt(_ error: Error, in text: String) -> String? {
+    guard let error = error as? TOMLParseError else { return nil }
+    let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+    let number = Int(error.source.begin.line)
+    guard number >= 1, number <= lines.count else { return nil }
+    let gutter = "line \(number) | "
+    let caret = String(repeating: " ", count: gutter.count + Int(error.source.begin.column) - 1)
+    return gutter + lines[number - 1] + "\n" + caret + "^"
+}
+
 func loadConfig(_ path: String) throws -> Config {
     try parseConfig(String(contentsOfFile: path, encoding: .utf8))
 }

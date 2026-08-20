@@ -93,6 +93,10 @@ the other.
 21:39:04.913 debug mx2s back → bound in com.autodesk.fusion360
 ```
 
+`whisker check` parses the config, prints anything wrong with it and exits
+non-zero — a broken file otherwise only says so in the log, where the daemon
+keeps running the last config that parsed.
+
 `whisker run` reloads the moment you save — the kernel tells it, through
 kqueue, so there is no polling loop and no restart. Symlinked configs work, so
 keeping `whisker.toml` in a dotfiles repo is fine: the watch follows the link
