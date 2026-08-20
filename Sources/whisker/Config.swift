@@ -24,7 +24,17 @@ enum Action {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.arguments = ["-c", command]
-            try? process.run()
+            // A command that fails is the whole action failing, and silence
+            // here reads as whisker never seeing the button at all.
+            process.terminationHandler = { done in
+                guard done.terminationStatus != 0 else { return }
+                Log.error("run \"\(command)\" exited \(done.terminationStatus)")
+            }
+            do {
+                try process.run()
+            } catch {
+                Log.error("run \"\(command)\" could not start: \(error.localizedDescription)")
+            }
             return nil
         }
     }
