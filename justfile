@@ -113,3 +113,7 @@ restart:
 
 logs:
     tail -f "{{log}}"
+
+# Regenerate docs/assets/logo.svg. See tools/logo/README.md.
+logo *ARGS:
+    tools/logo/build.sh {{ARGS}}
