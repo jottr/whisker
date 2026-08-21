@@ -1,3 +1,5 @@
+![Whisker logo](docs/assets/logo.png)
+
 # Whisker
 
 Per-application control of Logitech mice on macOS — without G Hub or
