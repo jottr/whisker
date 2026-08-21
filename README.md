@@ -1,4 +1,4 @@
-![Whisker logo](docs/assets/logo.png)
+<img alt="Whisker" src="docs/assets/logo.svg" width="560">
 
 # Whisker
 
