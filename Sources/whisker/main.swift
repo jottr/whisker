@@ -368,10 +368,6 @@ final class Resolver {
 /// originating HID service. If it does, phase 4 gets per-mouse identity from
 /// the tap itself — no second permission grant, no timing correlation.
 func tapProbe() {
-    let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-    IOHIDManagerSetDeviceMatching(manager, [kIOHIDVendorIDKey: 0x046d] as CFDictionary)
-    IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
-    _ = manager
     let resolver = Resolver(senders: senderIDs())
     print("sender IDs by receiver (the whole service subtree under each mouse interface):")
     for (product, ids) in resolver.senders.sorted(by: { $0.key < $1.key }) {

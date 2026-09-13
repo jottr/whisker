@@ -136,7 +136,10 @@ func senderIDs() -> [UInt16: Set<Int64>] {
         kIOHIDPrimaryUsagePageKey: kHIDPage_GenericDesktop,
         kIOHIDPrimaryUsageKey: kHIDUsage_GD_Mouse,
     ] as CFDictionary)
-    IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+    // Never opened: matching alone populates the device set, and the registry
+    // ID is a property of the service, not of an open handle. Opening a mouse
+    // is what makes macOS demand Input Monitoring — and since this runs on
+    // every attach and detach, it re-asked every time a device appeared.
     var ids: [UInt16: Set<Int64>] = [:]
     for device in (IOHIDManagerCopyDevices(manager) as NSSet?)?.allObjects as? [IOHIDDevice] ?? [] {
         let product = UInt16(truncatingIfNeeded: IOHIDDeviceGetProperty(device, kIOHIDProductIDKey as CFString) as? Int ?? 0)
